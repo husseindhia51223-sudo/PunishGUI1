@@ -1,0 +1,13 @@
+name: PunishGUI
+version: 1.0.0
+main: com.huss.punishgui.PunishPlugin
+api-version: '1.21'
+commands:
+  punish:
+    description: Open timed mute GUI for a player
+    usage: /punish <player>
+    permission: punishgui.use
+permissions:
+  punishgui.use:
+    default: op
+    
