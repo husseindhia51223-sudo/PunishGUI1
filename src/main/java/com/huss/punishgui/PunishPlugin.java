@@ -1,11 +1,8 @@
 package com.huss.punishgui;
 
-import io.papermc.paper.event.player.AsyncChatEvent;
-import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.format.NamedTextColor;
-import net.kyori.adventure.text.format.TextDecoration;
-import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
+import org.bukkit.BanList;
 import org.bukkit.Bukkit;
+import org.bukkit.ChatColor;
 import org.bukkit.Material;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
@@ -13,11 +10,13 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.player.AsyncPlayerChatEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.plugin.java.JavaPlugin;
 
+import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -25,21 +24,19 @@ import java.util.UUID;
 
 public class PunishPlugin extends JavaPlugin implements Listener {
 
-    private static final String GUI_PREFIX = "Punish: ";
+    private static final String MAIN_GUI_PREFIX = ChatColor.DARK_RED + "Punish: ";
+    private static final String MUTE_GUI_PREFIX = ChatColor.GOLD + "Mute Menu: ";
+    private static final String REASON_GUI_PREFIX = ChatColor.YELLOW + "Mute Reason: ";
 
+    private record PendingMute(String targetName, long durationMillis, String durationText) {}
+
+    private final Map<UUID, String> openTargets = new HashMap<>();
+    private final Map<UUID, PendingMute> pendingMutes = new HashMap<>();
     private final Map<UUID, Long> mutedUntil = new HashMap<>();
-    private final Map<UUID, String> selectedTarget = new HashMap<>();
 
     @Override
     public void onEnable() {
-        getServer().getPluginManager().registerEvents(this, this);
-        getLogger().info("PunishGUI enabled successfully!");
-    }
-
-    @Override
-    public void onDisable() {
-        mutedUntil.clear();
-        selectedTarget.clear();
+        Bukkit.getPluginManager().registerEvents(this, this);
     }
 
     @Override
@@ -49,169 +46,100 @@ public class PunishPlugin extends JavaPlugin implements Listener {
         }
 
         if (!(sender instanceof Player admin)) {
-            sender.sendMessage("This command can only be used by players.");
+            sender.sendMessage(ChatColor.RED + "This command can only be used in-game.");
             return true;
         }
 
-        if (!admin.isOp() && !admin.hasPermission("punishgui.use")) {
-            admin.sendMessage(Component.text("ليس لديك صلاحية استخدام هذا الأمر.", NamedTextColor.RED));
+        if (!admin.hasPermission("punishgui.use") && !admin.isOp()) {
+            admin.sendMessage(ChatColor.RED + "You do not have permission to use this command.");
             return true;
         }
 
         if (args.length < 1) {
-            admin.sendMessage(Component.text("الاستخدام الصحيح: /punish <اسم_اللاعب>", NamedTextColor.YELLOW));
+            admin.sendMessage(ChatColor.YELLOW + "Usage: /punish <player>");
             return true;
         }
 
         String targetName = args[0];
-        selectedTarget.put(admin.getUniqueId(), targetName);
-        openPunishGui(admin, targetName);
+        openTargets.put(admin.getUniqueId(), targetName);
+        admin.openInventory(createMainPunishGui(targetName));
         return true;
     }
 
-    private void openPunishGui(Player admin, String targetName) {
-        Inventory inv = Bukkit.createInventory(null, 27, Component.text(GUI_PREFIX + targetName, NamedTextColor.DARK_GRAY));
+    private Inventory createMainPunishGui(String targetName) {
+        Inventory gui = Bukkit.createInventory(null, 27, MAIN_GUI_PREFIX + targetName);
 
-        inv.setItem(10, createButton(
-                Material.YELLOW_WOOL,
-                Component.text("ميوت 10 دقائق (10m)", NamedTextColor.YELLOW).decoration(TextDecoration.BOLD, true),
-                List.of(Component.text("اضغط لكتم " + targetName + " لمدة 10 دقائق", NamedTextColor.GRAY))
-        ));
+        gui.setItem(11, createItem(Material.BLAZE_POWDER, ChatColor.GOLD + "Kick",
+                List.of(ChatColor.GRAY + "Target: " + ChatColor.WHITE + targetName,
+                        ChatColor.YELLOW + "Kick player from server")));
 
-        inv.setItem(11, createButton(
-                Material.ORANGE_WOOL,
-                Component.text("ميوت 30 دقيقة (30m)", NamedTextColor.GOLD).decoration(TextDecoration.BOLD, true),
-                List.of(Component.text("اضغط لكتم " + targetName + " لمدة 30 دقيقة", NamedTextColor.GRAY))
-        ));
+        gui.setItem(13, createItem(Material.RED_WOOL, ChatColor.RED + "Ban",
+                List.of(ChatColor.GRAY + "Target: " + ChatColor.WHITE + targetName,
+                        ChatColor.RED + "Ban player from server")));
 
-        inv.setItem(12, createButton(
-                Material.LIME_WOOL,
-                Component.text("ميوت ساعة واحدة (1h)", NamedTextColor.GREEN).decoration(TextDecoration.BOLD, true),
-                List.of(Component.text("اضغط لكتم " + targetName + " لمدة 1 ساعة", NamedTextColor.GRAY))
-        ));
+        gui.setItem(15, createItem(Material.YELLOW_WOOL, ChatColor.GREEN + "Mute",
+                List.of(ChatColor.GRAY + "Target: " + ChatColor.WHITE + targetName,
+                        ChatColor.GREEN + "Open mute durations menu")));
 
-        inv.setItem(13, createButton(
-                Material.LIGHT_BLUE_WOOL,
-                Component.text("ميوت 6 ساعات (6h)", NamedTextColor.AQUA).decoration(TextDecoration.BOLD, true),
-                List.of(Component.text("اضغط لكتم " + targetName + " لمدة 6 ساعات", NamedTextColor.GRAY))
-        ));
-
-        inv.setItem(14, createButton(
-                Material.RED_WOOL,
-                Component.text("ميوت يوم كامل (1d)", NamedTextColor.RED).decoration(TextDecoration.BOLD, true),
-                List.of(Component.text("اضغط لكتم " + targetName + " لمدة 24 ساعة", NamedTextColor.GRAY))
-        ));
-
-        inv.setItem(16, createButton(
-                Material.WHITE_WOOL,
-                Component.text("فك الميوت (Unmute)", NamedTextColor.WHITE).decoration(TextDecoration.BOLD, true),
-                List.of(Component.text("اضغط لإزالة الكتم عن " + targetName, NamedTextColor.GRAY))
-        ));
-
-        admin.openInventory(inv);
+        return gui;
     }
 
-    private ItemStack createButton(Material material, Component name, List<Component> lore) {
-        ItemStack item = new ItemStack(material);
-        ItemMeta meta = item.getItemMeta();
-        if (meta != null) {
-            meta.displayName(name);
-            meta.lore(lore);
-            item.setItemMeta(meta);
-        }
-        return item;
+    private Inventory createMuteDurationsGui(String targetName) {
+        Inventory gui = Bukkit.createInventory(null, 27, MUTE_GUI_PREFIX + targetName);
+
+        gui.setItem(10, createItem(Material.LIME_WOOL, ChatColor.GREEN + "5 Minutes",
+                List.of(ChatColor.GRAY + "Target: " + ChatColor.WHITE + targetName,
+                        ChatColor.GREEN + "Duration: 5m")));
+
+        gui.setItem(11, createItem(Material.LIGHT_BLUE_WOOL, ChatColor.AQUA + "15 Minutes",
+                List.of(ChatColor.GRAY + "Target: " + ChatColor.WHITE + targetName,
+                        ChatColor.AQUA + "Duration: 15m")));
+
+        gui.setItem(12, createItem(Material.YELLOW_WOOL, ChatColor.YELLOW + "30 Minutes",
+                List.of(ChatColor.GRAY + "Target: " + ChatColor.WHITE + targetName,
+                        ChatColor.YELLOW + "Duration: 30m")));
+
+        gui.setItem(13, createItem(Material.ORANGE_WOOL, ChatColor.GOLD + "1 Hour",
+                List.of(ChatColor.GRAY + "Target: " + ChatColor.WHITE + targetName,
+                        ChatColor.GOLD + "Duration: 1h")));
+
+        gui.setItem(14, createItem(Material.MAGENTA_WOOL, ChatColor.LIGHT_PURPLE + "6 Hours",
+                List.of(ChatColor.GRAY + "Target: " + ChatColor.WHITE + targetName,
+                        ChatColor.LIGHT_PURPLE + "Duration: 6h")));
+
+        gui.setItem(15, createItem(Material.RED_WOOL, ChatColor.RED + "24 Hours",
+                List.of(ChatColor.GRAY + "Target: " + ChatColor.WHITE + targetName,
+                        ChatColor.RED + "Duration: 24h")));
+
+        gui.setItem(22, createItem(Material.ARROW, ChatColor.WHITE + "Back",
+                List.of(ChatColor.GRAY + "Return to Kick / Ban / Mute")));
+
+        return gui;
     }
 
-    @EventHandler
-    public void onInventoryClick(InventoryClickEvent event) {
-        if (!(event.getWhoClicked() instanceof Player admin)) {
-            return;
-        }
+    private Inventory createReasonGui(String targetName, String durationText) {
+        Inventory gui = Bukkit.createInventory(null, 27, REASON_GUI_PREFIX + targetName);
 
-        String titlePlain = PlainTextComponentSerializer.plainText().serialize(event.getView().title());
-        if (!titlePlain.startsWith(GUI_PREFIX)) {
-            return;
-        }
+        gui.setItem(11, createItem(Material.PAPER, ChatColor.GREEN + "Spam",
+                List.of(ChatColor.GRAY + "Target: " + ChatColor.WHITE + targetName,
+                        ChatColor.GRAY + "Duration: " + ChatColor.WHITE + durationText,
+                        ChatColor.GREEN + "Reason: Spam")));
 
-        event.setCancelled(true);
+        gui.setItem(13, createItem(Material.BOOK, ChatColor.YELLOW + "Bad Words",
+                List.of(ChatColor.GRAY + "Target: " + ChatColor.WHITE + targetName,
+                        ChatColor.GRAY + "Duration: " + ChatColor.WHITE + durationText,
+                        ChatColor.YELLOW + "Reason: Bad Words")));
 
-        ItemStack clicked = event.getCurrentItem();
-        if (clicked == null || clicked.getType() == Material.AIR) {
-            return;
-        }
+        gui.setItem(15, createItem(Material.NAME_TAG, ChatColor.AQUA + "Advertising",
+                List.of(ChatColor.GRAY + "Target: " + ChatColor.WHITE + targetName,
+                        ChatColor.GRAY + "Duration: " + ChatColor.WHITE + durationText,
+                        ChatColor.AQUA + "Reason: Advertising")));
 
-        String targetName = selectedTarget.get(admin.getUniqueId());
-        if (targetName == null) {
-            admin.closeInventory();
-            return;
-        }
+        gui.setItem(22, createItem(Material.ARROW, ChatColor.WHITE + "Back to Durations",
+                List.of(ChatColor.GRAY + "Choose another mute duration")));
 
-        Player target = Bukkit.getPlayerExact(targetName);
-        if (target == null) {
-            admin.sendMessage(Component.text("اللاعب غير متصل بالسيرفر حالياً: " + targetName, NamedTextColor.RED));
-            admin.closeInventory();
-            return;
-        }
-
-        int slot = event.getRawSlot();
-        switch (slot) {
-            case 10 -> applyMute(admin, target, 10, "10 دقائق", NamedTextColor.YELLOW);
-            case 11 -> applyMute(admin, target, 30, "30 دقيقة", NamedTextColor.GOLD);
-            case 12 -> applyMute(admin, target, 60, "ساعة واحدة (1h)", NamedTextColor.GREEN);
-            case 13 -> applyMute(admin, target, 360, "6 ساعات (6h)", NamedTextColor.AQUA);
-            case 14 -> applyMute(admin, target, 1440, "يوم كامل (1d)", NamedTextColor.RED);
-            case 16 -> {
-                mutedUntil.remove(target.getUniqueId());
-                target.sendMessage(Component.text("تم فك الميوت عنك من قبل الإدارة.", NamedTextColor.GREEN));
-                admin.sendMessage(Component.text("تم فك الميوت عن " + target.getName() + ".", NamedTextColor.GREEN));
-            }
-            default -> {
-                return;
-            }
-        }
-
-        admin.closeInventory();
+        return gui;
     }
 
-    private void applyMute(Player admin, Player target, int minutes, String label, NamedTextColor color) {
-        long expireAt = System.currentTimeMillis() + (minutes * 60L * 1000L);
-        mutedUntil.put(target.getUniqueId(), expireAt);
-
-        target.sendMessage(Component.text("تم كتمك من الشات لمدة " + label + ".", color));
-        admin.sendMessage(Component.text("تم كتم " + target.getName() + " لمدة " + label + ".", color));
-    }
-
-    @EventHandler
-    public void onAsyncChat(AsyncChatEvent event) {
-        Player player = event.getPlayer();
-        UUID uuid = player.getUniqueId();
-
-        Long expireAt = mutedUntil.get(uuid);
-        if (expireAt == null) {
-            return;
-        }
-
-        long now = System.currentTimeMillis();
-        if (now >= expireAt) {
-            mutedUntil.remove(uuid);
-            return;
-        }
-
-        event.setCancelled(true);
-        long totalSeconds = Math.max(1L, (expireAt - now) / 1000L);
-        long hours = totalSeconds / 3600;
-        long minutes = (totalSeconds % 3600) / 60;
-        long seconds = totalSeconds % 60;
-
-        String timeFormatted;
-        if (hours > 0) {
-            timeFormatted = hours + " ساعة و " + minutes + " دقيقة و " + seconds + " ثانية";
-        } else if (minutes > 0) {
-            timeFormatted = minutes + " دقيقة و " + seconds + " ثانية";
-        } else {
-            timeFormatted = seconds + " ثانية";
-        }
-
-        player.sendMessage(Component.text("أنت مكتوم حالياً! الوقت المتبقي: " + timeFormatted, NamedTextColor.RED));
-    }
-          }
+    private Item
+    
