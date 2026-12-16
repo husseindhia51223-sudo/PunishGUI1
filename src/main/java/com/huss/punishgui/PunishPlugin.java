@@ -451,4 +451,66 @@ public class PunishPlugin extends JavaPlugin implements Listener {
     }
 
     @EventHandler
-    public 
+        public void onPlayerLogin(PlayerLoginEvent event) {
+        String name = event.getPlayer().getName();
+        BanList.BanEntry entry = Bukkit.getBanList(BanList.Type.NAME).getBanEntry(name);
+        if (entry != null && entry.getExpiration() != null && entry.getExpiration().getTime() <= System.currentTimeMillis()) {
+            Bukkit.getBanList(BanList.Type.NAME).pardon(name);
+            return;
+        }
+        if (entry != null) {
+            String dur = entry.getExpiration() != null ? formatRemaining(entry.getExpiration().getTime() - System.currentTimeMillis()) : "Permanent";
+            String rsn = entry.getReason() != null ? entry.getReason() : "Banned";
+            event.disallow(PlayerLoginEvent.Result.KICK_BANNED,
+                    ChatColor.RED + "" + ChatColor.BOLD + "أنت محظور من السيرفر\n"
+                            + ChatColor.YELLOW + "المدة: " + ChatColor.WHITE + dur + "\n"
+                            + ChatColor.YELLOW + "السبب: " + ChatColor.WHITE + rsn);
+        }
+    }
+
+    private UUID getTargetUuid(String targetName, Player onlineTarget) {
+        if (onlineTarget != null) {
+            return onlineTarget.getUniqueId();
+        }
+        return Bukkit.getOfflinePlayer(targetName).getUniqueId();
+    }
+
+    private String joinArgs(String[] args, int startIndex) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = startIndex; i < args.length; i++) {
+            if (i > startIndex) sb.append(' ');
+            sb.append(args[i]);
+        }
+        return sb.toString();
+    }
+
+    private Long parseDurationMillis(String input) {
+        if (input == null || input.length() < 2) return null;
+        String lower = input.toLowerCase(Locale.ROOT);
+        char unit = lower.charAt(lower.length() - 1);
+        long value;
+        try {
+            value = Long.parseLong(lower.substring(0, lower.length() - 1));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+        if (value <= 0) return null;
+        switch (unit) {
+            case 's': return value * 1000L;
+            case 'm': return value * 60L * 1000L;
+            case 'h': return value * 60L * 60L * 1000L;
+            case 'd': return value * 24L * 60L * 60L * 1000L;
+            default: return null;
+        }
+    }
+
+    private String formatRemaining(long millis) {
+        long seconds = Math.max(1L, millis / 1000L);
+        long days = seconds / 86400L;
+        long hours = (seconds % 86400L) / 3600L;
+        long minutes = (seconds % 3600L) / 60L;
+        if (days > 0) return days + "d " + hours + "h";
+        if (hours > 0) return hours + "h " + minutes + "m";
+        return minutes + "m";
+    }
+}
