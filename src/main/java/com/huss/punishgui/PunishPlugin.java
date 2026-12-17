@@ -208,8 +208,7 @@ public class PunishPlugin extends JavaPlugin implements Listener {
         }
         Bukkit.broadcastMessage(ChatColor.DARK_RED + "[حظر] " + ChatColor.RED + target + " | المدة: " + dur + " | السبب: " + reason);
     }
-contains(e.getEntity().getUniqueId())) e.setCancelled(true);
-       private void toggleFreeze(Player admin, Player target) {
+    private void toggleFreeze(Player admin, Player target) {
         UUID id = target.getUniqueId();
         if (frozen.remove(id)) {
             target.sendTitle(ChatColor.GREEN + "تم فك التجميد", ChatColor.YELLOW + "يمكنك التحرك", 10, 40, 10);
@@ -475,4 +474,3 @@ contains(e.getEntity().getUniqueId())) e.setCancelled(true);
         }
     }
 }
- 
