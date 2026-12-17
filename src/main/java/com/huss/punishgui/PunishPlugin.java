@@ -257,19 +257,23 @@ public class PunishPlugin extends JavaPlugin implements Listener {
     public void onQuit(PlayerQuitEvent e) {
         if (frozen.remove(e.getPlayer().getUniqueId())) {
             String alert = ChatColor.DARK_RED + "[تنبيه] " + ChatColor.RED + e.getPlayer().getName() + " خرج وهو مجمّد!";
-            for (Player p : Bukkit.getOnline
-    private Inventory mainGui(String target) {
-        Inventory inv = Bukkit.createInventory(null, 27, MAIN_GUI + target);
-        inv.setItem(10, item(Material.PAPER, ChatColor.YELLOW + "Warn", Arrays.asList(ChatColor.GRAY + "Max 2 warns -> Mute")));
-        inv.setItem(12, item(Material.BLAZE_POWDER, ChatColor.GOLD + "Kick", Arrays.asList(ChatColor.GRAY + "Kick player")));
-        inv.setItem(14, item(Material.RED_WOOL, ChatColor.RED + "Ban (1d)", Arrays.asList(ChatColor.GRAY + "Ban 1 day")));
-        inv.setItem(16, item(Material.YELLOW_WOOL, ChatColor.GREEN + "Mute", Arrays.asList(ChatColor.GRAY + "Select duration")));
-        return inv;
+                private Long parseDuration(String s) {
+        if (s == null || s.length() < 2) return null;
+        String low = s.toLowerCase(Locale.ROOT);
+        char u = low.charAt(low.length() - 1);
+        long v;
+        try {
+            v = Long.parseLong(low.substring(0, low.length() - 1));
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+        if (v <= 0) return null;
+        switch (u) {
+            case 's': return v * 1000L;
+            case 'm': return v * 60000L;
+            case 'h': return v * 3600000L;
+            case 'd': return v * 86400000L;
+            default: return null;
+        }
     }
-
-    private Inventory durationsGui(String target) {
-        Inventory inv = Bukkit.createInventory(null, 27, MUTE_GUI + target);
-        inv.setItem(10, item(Material.LIME_WOOL, ChatColor.GREEN + "5m", Arrays.asList(ChatColor.GRAY + target)));
-        inv.setItem(11, item(Material.LIGHT_BLUE_WOOL, ChatColor.AQUA + "15m", Arrays.asList(ChatColor.GRAY + target)));
-        inv.setItem(12, item(Material.YELLOW_WOOL, ChatColor.YELLOW + "30m", Arrays.asList(ChatColor.GRAY + target)));
-        inv.setItem(13, item(Material.ORANGE
+}
