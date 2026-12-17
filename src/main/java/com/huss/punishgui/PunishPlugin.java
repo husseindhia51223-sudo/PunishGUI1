@@ -87,7 +87,7 @@ public class PunishPlugin extends JavaPlugin implements Listener {
         }
 
         if (args.length < 1) {
-            admin.sendMessage(ChatColor.YELLOW + "Usage: /punish <player> [warn|ban|mute|kick] [duration/reason] [reason]");
+            admin.sendMessage(ChatColor.YELLOW + "Usage: /punish <player> [warn|ban|mute|unmute|kick] [duration/reason] [reason]");
             return true;
         }
 
@@ -168,37 +168,59 @@ public class PunishPlugin extends JavaPlugin implements Listener {
                     admin.sendMessage(ChatColor.RED + "Player " + targetName + " must be online to apply mute.");
                     return true;
                 }
-                applyMuteDirect(admin, onlineTarget, parsed, args[2], reason);
+                applyMuteDirect(admin, onlineTarget, parsed, args[2], reason, false);
                 return true;
             }
-                 default:
-                admin.sendMessage(ChatColor.RED + "Unknown action: " + action + " (use warn, mute, ban, kick)");
+            case "unmute": {
+                UUID targetUuid = getTargetUuid(targetName, onlineTarget);
+                if (mutedPlayers.remove(targetUuid) != null) {
+                    admin.sendMessage(ChatColor.GREEN + "تم فك الكتم عن اللاعب " + ChatColor.WHITE + targetName + ChatColor.GREEN + ".");
+                    if (onlineTarget != null) {
+                        onlineTarget.sendMessage(ChatColor.GREEN + "تم فك الكتم عنك من قبل الإدارة.");
+                    }
+                } else {
+                    admin.sendMessage(ChatColor.YELLOW + "اللاعب " + targetName + " غير مكتوم حالياً.");
+                }
+                return true;
+            }
+            default:
+                admin.sendMessage(ChatColor.RED + "Unknown action: " + action + " (use warn, mute, unmute, ban, kick)");
                 return true;
         }
     }
 
     private void applyWarn(Player admin, String targetName, Player onlineTarget, String reason) {
         UUID uuid = getTargetUuid(targetName, onlineTarget);
-        int count = warnCounts.getOrDefault(uuid, 0) + 1;
-        warnCounts.put(uuid, count);
+        int current = warnCounts.getOrDefault(uuid, 0);
+
+        if (current >= 2) {
+            admin.sendMessage(ChatColor.GOLD + "اللاعب وصل الحد الأقصى (2 تحذيرات)؛ اختر مدة وسبب الكتم الآن.");
+            PendingMute pending = new PendingMute(targetName, 10L * 60L * 1000L, "10m", true);
+            pendingMutes.put(admin.getUniqueId(), pending);
+            admin.openInventory(createMuteDurationsGui(targetName));
+            return;
+        }
+
+        int nextCount = current + 1;
+        warnCounts.put(uuid, nextCount);
 
         if (onlineTarget != null) {
             onlineTarget.sendMessage(ChatColor.YELLOW + "[تحذير] " + ChatColor.RED + "تم تحذيرك من قبل "
                     + ChatColor.WHITE + admin.getName() + ChatColor.RED + " | السبب: " + ChatColor.GRAY + reason
-                    + ChatColor.YELLOW + " (تحذير رقم " + count + ")");
+                    + ChatColor.YELLOW + " (تحذير " + nextCount + " من 2)");
             onlineTarget.sendTitle(ChatColor.RED + "" + ChatColor.BOLD + "تحذير!",
-                    ChatColor.YELLOW + "السبب: " + reason, 10, 50, 10);
+                    ChatColor.YELLOW + "السبب: " + reason + " (" + nextCount + "/2)", 10, 50, 10);
             try {
                 onlineTarget.playSound(onlineTarget.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 1.0f);
             } catch (IllegalArgumentException ignored) {
             }
         }
 
-        admin.sendMessage(ChatColor.GREEN + "تم إعطاء التحذير رقم " + ChatColor.YELLOW + count
-                + ChatColor.GREEN + " للاعب " + ChatColor.WHITE + targetName + ChatColor.GREEN + ".");
+        admin.sendMessage(ChatColor.GREEN + "تم إعطاء التحذير رقم " + ChatColor.YELLOW + nextCount
+                + ChatColor.GREEN + " (الحد الأقصى 2) للاعب " + ChatColor.WHITE + targetName + ChatColor.GREEN + ".");
 
-        if (count >= 2) {
-            admin.sendMessage(ChatColor.GOLD + "وصل اللاعب للتحذير الثاني؛ اختر مدة وسبب الكتم الآن.");
+        if (nextCount == 2) {
+            admin.sendMessage(ChatColor.GOLD + "هذا التحذير الثاني؛ اختر مدة وسبب الكتم حتى يظهر للاعب على الشاشة.");
             PendingMute pending = new PendingMute(targetName, 10L * 60L * 1000L, "10m", true);
             pendingMutes.put(admin.getUniqueId(), pending);
             admin.openInventory(createMuteDurationsGui(targetName));
@@ -227,7 +249,7 @@ public class PunishPlugin extends JavaPlugin implements Listener {
 
         gui.setItem(10, createItem(Material.PAPER, ChatColor.YELLOW + "Warn",
                 Arrays.asList(ChatColor.GRAY + "Target: " + ChatColor.WHITE + targetName,
-                        ChatColor.YELLOW + "Warn player (2nd warn -> auto mute menu)")));
+                        ChatColor.YELLOW + "Warn player (Max 2 warns -> mute menu)")));
 
         gui.setItem(12, createItem(Material.BLAZE_POWDER, ChatColor.GOLD + "Kick",
                 Arrays.asList(ChatColor.GRAY + "Target: " + ChatColor.WHITE + targetName,
@@ -416,13 +438,26 @@ public class PunishPlugin extends JavaPlugin implements Listener {
             return;
         }
 
-        applyMuteDirect(admin, onlineTarget, pending.durationMillis, pending.durationText, reason);
+        applyMuteDirect(admin, onlineTarget, pending.durationMillis, pending.durationText, reason, pending.fromWarn);
         admin.closeInventory();
     }
 
-    private void applyMuteDirect(Player admin, Player onlineTarget, long durationMillis, String durationText, String reason) {
+    private void applyMuteDirect(Player admin, Player onlineTarget, long durationMillis, String durationText, String reason, boolean fromWarn) {
         long until = System.currentTimeMillis() + durationMillis;
-        mutedPlayers.put(onlineTarget.getUniqueId(), new MuteInfo(until, durationText, reason));
+        UUID uuid = onlineTarget.getUniqueId();
+        mutedPlayers.put(uuid, new MuteInfo(until, durationText, reason));
+
+        if (fromWarn) {
+            warnCounts.remove(uuid);
+            onlineTarget.sendTitle(ChatColor.RED + "" + ChatColor.BOLD + "تم كتمك!",
+                    ChatColor.YELLOW + "المدة: " + durationText + " | السبب: " + reason, 10, 60, 10);
+            try {
+                onlineTarget.playSound(onlineTarget.getLocation(), Sound.BLOCK_ANVIL_LAND, 1.0f, 1.0f);
+            } catch (IllegalArgumentException ignored) {
+            }
+            onlineTarget.sendMessage(ChatColor.RED + "تم كتمك بعد التحذير الثاني | المدة: "
+                    + ChatColor.YELLOW + durationText + ChatColor.RED + " | السبب: " + ChatColor.WHITE + reason);
+        }
 
         String broadcastMessage = ChatColor.GREEN + "لقد تم كتم اللاعب " + onlineTarget.getName()
                 + " | المدة: " + durationText
@@ -506,4 +541,5 @@ public class PunishPlugin extends JavaPlugin implements Listener {
                 return null;
         }
     }
-    }
+            }
+                           
