@@ -389,3 +389,354 @@ public class PunishPlugin extends JavaPlugin implements Listener {
         Player player = event.getPlayer();
         if (frozenPlayers.remove(player.getUniqueId())) {
             
+            default:
+                admin.sendMessage(ChatColor.RED + "Unknown action: " + action + " (use warn, mute, unmute, ban, kick)");
+                return true;
+        }
+    }
+
+    private void toggleFreeze(Player admin, Player target) {
+        UUID uuid = target.getUniqueId();
+        if (frozenPlayers.contains(uuid)) {
+            frozenPlayers.remove(uuid);
+            target.sendTitle(ChatColor.GREEN + "" + ChatColor.BOLD + "تم فك التجميد",
+                    ChatColor.YELLOW + "يمكنك التحرك الآن", 10, 40, 10);
+            target.sendMessage(ChatColor.GREEN + "تم فك التجميد عنك من قبل الإداري " + ChatColor.WHITE + admin.getName() + ChatColor.GREEN + ".");
+            admin.sendMessage(ChatColor.GREEN + "تم فك التجميد عن اللاعب " + ChatColor.WHITE + target.getName() + ChatColor.GREEN + ".");
+            return;
+        }
+
+        frozenPlayers.add(uuid);
+        Location jail = freezeJailLocation != null ? freezeJailLocation : admin.getLocation();
+        target.teleport(jail);
+        target.sendTitle(ChatColor.RED + "" + ChatColor.BOLD + "أنت مجمّد!",
+                ChatColor.YELLOW + "الإدارة تتحقق منك؛ لا تخرج من السيرفر", 10, 70, 10);
+        target.sendMessage(ChatColor.RED + "" + ChatColor.BOLD + "تم تجميدك ونقلك إلى مكان التحقيق!");
+        target.sendMessage(ChatColor.YELLOW + "السبب: فحص أو تحقيق إداري. الخروج أثناء التجميد يعرضك للعقوبة.");
+        try {
+            target.playSound(target.getLocation(), Sound.BLOCK_ANVIL_LAND, 1.0f, 0.8f);
+        } catch (IllegalArgumentException ignored) {
+        }
+        admin.sendMessage(ChatColor.GREEN + "تم تجميد اللاعب " + ChatColor.WHITE + target.getName()
+                + ChatColor.GREEN + " ونقله إلى مكان الحبس.");
+    }
+
+    @EventHandler
+    public void onPlayerMove(PlayerMoveEvent event) {
+        if (!frozenPlayers.contains(event.getPlayer().getUniqueId())) {
+            return;
+        }
+        Location from = event.getFrom();
+        Location to = event.getTo();
+        if (to == null) {
+            return;
+        }
+        if (from.getX() != to.getX() || from.getY() != to.getY() || from.getZ() != to.getZ()) {
+            Location lock = from.clone();
+            lock.setYaw(to.getYaw());
+            lock.setPitch(to.getPitch());
+            event.setTo(lock);
+        }
+    }
+
+    @EventHandler
+    public void onBlockBreak(BlockBreakEvent event) {
+        if (frozenPlayers.contains(event.getPlayer().getUniqueId())) {
+            event.setCancelled(true);
+            event.getPlayer().sendMessage(ChatColor.RED + "لا يمكنك كسر البلوكات وأنت مجمّد.");
+        }
+    }
+
+    @EventHandler
+    public void onBlockPlace(BlockPlaceEvent event) {
+        if (frozenPlayers.contains(event.getPlayer().getUniqueId())) {
+            event.setCancelled(true);
+            event.getPlayer().sendMessage(ChatColor.RED + "لا يمكنك وضع البلوكات وأنت مجمّد.");
+        }
+    }
+
+    @EventHandler
+    public void onEntityDamage(EntityDamageByEntityEvent event) {
+        if (event.getDamager() instanceof Player) {
+            Player damager = (Player) event.getDamager();
+            if (frozenPlayers.contains(damager.getUniqueId())) {
+                event.setCancelled(true);
+                damager.sendMessage(ChatColor.RED + "لا يمكنك الضرب وأنت مجمّد.");
+                return;
+            }
+        }
+        if (event.getEntity() instanceof Player) {
+            Player victim = (Player) event.getEntity();
+            if (frozenPlayers.contains(victim.getUniqueId())) {
+                event.setCancelled(true);
+            }
+        }
+    }
+
+    @EventHandler
+    public void onPlayerQuit(PlayerQuitEvent event) {
+        Player player = event.getPlayer();
+        if (frozenPlayers.remove(player.getUniqueId())) {
+            String alert = ChatColor.DARK_RED + "[تنبيه تجميد] " + ChatColor.RED + "اللاعب المجمّد "
+                    + ChatColor.WHITE + player.getName() + ChatColor.RED + " خرج من السيرفر أثناء التحقيق!";
+            for (Player online : Bukkit.getOnlinePlayers()) {
+                if (online.hasPermission("punishgui.freeze") || online.hasPermission("punishgui.use") || online.isOp()) {
+                    online.sendMessage(alert);
+                }
+            }
+            Bukkit.getLogger().warning(ChatColor.stripColor(alert));
+        }
+    }
+
+    private void applyWarn(Player admin, String targetName, Player onlineTarget, String reason) {
+        UUID uuid = getTargetUuid(targetName, onlineTarget);
+        int current = warnCounts.getOrDefault(uuid, 0);
+
+        if (current >= 2) {
+            admin.sendMessage(ChatColor.GOLD + "اللاعب وصل الحد الأقصى (2 تحذيرات)؛ اختر مدة وسبب الكتم الآن.");
+            PendingMute pending = new PendingMute(targetName, 10L * 60L * 1000L, "10m", true);
+            pendingMutes.put(admin.getUniqueId(), pending);
+            admin.openInventory(createMuteDurationsGui(targetName));
+            return;
+        }
+
+        int nextCount = current + 1;
+        warnCounts.put(uuid, nextCount);
+
+        if (onlineTarget != null) {
+            onlineTarget.sendMessage(ChatColor.YELLOW + "[تحذير] " + ChatColor.RED + "تم تحذيرك من قبل "
+                    + ChatColor.WHITE + admin.getName() + ChatColor.RED + " | السبب: " + ChatColor.GRAY + reason
+                    + ChatColor.YELLOW + " (تحذير " + nextCount + " من 2)");
+            onlineTarget.sendTitle(ChatColor.RED + "" + ChatColor.BOLD + "تحذير!",
+                    ChatColor.YELLOW + "السبب: " + reason + " (" + nextCount + "/2)", 10, 50, 10);
+            try {
+                onlineTarget.playSound(onlineTarget.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 1.0f);
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+
+        admin.sendMessage(ChatColor.GREEN + "تم إعطاء التحذير رقم " + ChatColor.YELLOW + nextCount
+                + ChatColor.GREEN + " (الحد الأقصى 2) للاعب " + ChatColor.WHITE + targetName + ChatColor.GREEN + ".");
+
+        if (nextCount == 2) {
+            admin.sendMessage(ChatColor.GOLD + "هذا التحذير الثاني؛ اختر مدة وسبب الكتم حتى يظهر للاعب على الشاشة.");
+            PendingMute pending = new PendingMute(targetName, 10L * 60L * 1000L, "10m", true);
+            pendingMutes.put(admin.getUniqueId(), pending);
+            admin.openInventory(createMuteDurationsGui(targetName));
+        }
+    }
+
+    private void applyBan(Player admin, String targetName, Player onlineTarget, long durationMillis, String durationText, String reason) {
+        Date until = new Date(System.currentTimeMillis() + durationMillis);
+        Bukkit.getBanList(BanList.Type.NAME).addBan(targetName, reason, until, admin.getName());
+
+        String banScreen = ChatColor.RED + "" + ChatColor.BOLD + "أنت محظور من السيرفر\n"
+                + ChatColor.YELLOW + "المدة: " + ChatColor.WHITE + durationText + "\n"
+                + ChatColor.YELLOW + "السبب: " + ChatColor.WHITE + reason;
+
+        if (onlineTarget != null) {
+            onlineTarget.kickPlayer(banScreen);
+        }
+
+        Bukkit.broadcastMessage(ChatColor.DARK_RED + "[حظر] " + ChatColor.RED + "تم حظر "
+                + ChatColor.WHITE + targetName + ChatColor.RED + " | المدة: " + ChatColor.YELLOW + durationText
+                + ChatColor.RED + " | السبب: " + ChatColor.GRAY + reason);
+    }
+
+    private Inventory createMainPunishGui(String targetName) {
+        Inventory gui = Bukkit.createInventory(null, 27, MAIN_GUI_PREFIX + targetName);
+
+        gui.setItem(10, createItem(Material.PAPER, ChatColor.YELLOW + "Warn",
+                Arrays.asList(ChatColor.GRAY + "Target: " + ChatColor.WHITE + targetName,
+                        ChatColor.YELLOW + "Warn player (Max 2 warns -> mute menu)")));
+
+        gui.setItem(12, createItem(Material.BLAZE_POWDER, ChatColor.GOLD + "Kick",
+                Arrays.asList(ChatColor.GRAY + "Target: " + ChatColor.WHITE + targetName,
+                        ChatColor.YELLOW + "Kick player from server")));
+
+        gui.setItem(14, createItem(Material.RED_WOOL, ChatColor.RED + "Ban (1d)",
+                Arrays.asList(ChatColor.GRAY + "Target: " + ChatColor.WHITE + targetName,
+                        ChatColor.RED + "Ban player for 1 day")));
+
+        gui.setItem(16, createItem(Material.YELLOW_WOOL, ChatColor.GREEN + "Mute",
+                Arrays.asList(ChatColor.GRAY + "Target: " + ChatColor.WHITE + targetName,
+                        ChatColor.GREEN + "Open mute durations menu")));
+
+        return gui;
+    }
+
+    private Inventory createMuteDurationsGui(String targetName) {
+        Inventory gui = Bukkit.createInventory(null, 27, MUTE_GUI_PREFIX + targetName);
+
+        gui.setItem(10, createItem(Material.LIME_WOOL, ChatColor.GREEN + "5 Minutes",
+                Arrays.asList(ChatColor.GRAY + "Target: " + ChatColor.WHITE + targetName,
+                        ChatColor.GREEN + "Duration: 5m")));
+
+        gui.setItem(11, createItem(Material.LIGHT_BLUE_WOOL, ChatColor.AQUA + "15 Minutes",
+                Arrays.asList(ChatColor.GRAY + "Target: " + ChatColor.WHITE + targetName,
+                        ChatColor.AQUA + "Duration: 15m")));
+
+        gui.setItem(12, createItem(Material.YELLOW_WOOL, ChatColor.YELLOW + "30 Minutes",
+                Arrays.asList(ChatColor.GRAY + "Target: " + ChatColor.WHITE + targetName,
+                        ChatColor.YELLOW + "Duration: 30m")));
+
+        gui.setItem(13, createItem(Material.ORANGE_WOOL, ChatColor.GOLD + "1 Hour",
+                Arrays.asList(ChatColor.GRAY + "Target: " + ChatColor.WHITE + targetName,
+                        ChatColor.GOLD + "Duration: 1h")));
+
+        gui.setItem(14, createItem(Material.MAGENTA_WOOL, ChatColor.LIGHT_PURPLE + "6 Hours",
+                Arrays.asList(ChatColor.GRAY + "Target: " + ChatColor.WHITE + targetName,
+                        ChatColor.LIGHT_PURPLE + "Duration: 6h")));
+
+        gui.setItem(15, createItem(Material.RED_WOOL, ChatColor.RED + "24 Hours",
+                Arrays.asList(ChatColor.GRAY + "Target: " + ChatColor.WHITE + targetName,
+                        ChatColor.RED + "Duration: 24h")));
+
+        gui.setItem(22, createItem(Material.ARROW, ChatColor.WHITE + "Back",
+                Arrays.asList(ChatColor.GRAY + "Return to Punish menu")));
+
+        return gui;
+    }
+
+    private Inventory createReasonGui(String targetName, String durationText) {
+        Inventory gui = Bukkit.createInventory(null, 27, REASON_GUI_PREFIX + targetName);
+
+        gui.setItem(11, createItem(Material.PAPER, ChatColor.GREEN + "Spam",
+                Arrays.asList(ChatColor.GRAY + "Target: " + ChatColor.WHITE + targetName,
+                        ChatColor.GRAY + "Duration: " + ChatColor.WHITE + durationText,
+                        ChatColor.GREEN + "Reason: Spam")));
+
+        gui.setItem(13, createItem(Material.BOOK, ChatColor.YELLOW + "Bad Words",
+                Arrays.asList(ChatColor.GRAY + "Target: " + ChatColor.WHITE + targetName,
+                        ChatColor.GRAY + "Duration: " + ChatColor.WHITE + durationText,
+                        ChatColor.YELLOW + "Reason: Bad Words")));
+
+        gui.setItem(15, createItem(Material.NAME_TAG, ChatColor.AQUA + "Advertising",
+                Arrays.asList(ChatColor.GRAY + "Target: " + ChatColor.WHITE + targetName,
+                        ChatColor.GRAY + "Duration: " + ChatColor.WHITE + durationText,
+                        ChatColor.AQUA + "Reason: Advertising")));
+
+        gui.setItem(22, createItem(Material.ARROW, ChatColor.WHITE + "Back to Durations",
+                Arrays.asList(ChatColor.GRAY + "Choose another mute duration")));
+
+        return gui;
+    }
+
+    private ItemStack createItem(Material material, String name, List<String> lore) {
+        ItemStack item = new ItemStack(material);
+        ItemMeta meta = item.getItemMeta();
+        if (meta != null) {
+            meta.setDisplayName(name);
+            meta.setLore(lore);
+            item.setItemMeta(meta);
+        }
+        return item;
+    }
+
+    @EventHandler
+    public void onInventoryClick(InventoryClickEvent event) {
+        if (!(event.getWhoClicked() instanceof Player)) {
+            return;
+        }
+
+        Player admin = (Player) event.getWhoClicked();
+        String title = event.getView().getTitle();
+        boolean isMain = title.startsWith(MAIN_GUI_PREFIX);
+        boolean isMuteMenu = title.startsWith(MUTE_GUI_PREFIX);
+        boolean isReasonMenu = title.startsWith(REASON_GUI_PREFIX);
+
+        if (!isMain && !isMuteMenu && !isReasonMenu) {
+            return;
+        }
+
+        event.setCancelled(true);
+        ItemStack clicked = event.getCurrentItem();
+        if (clicked == null || !clicked.hasItemMeta()) {
+            return;
+        }
+
+        String targetName = openTargets.get(admin.getUniqueId());
+        if (targetName == null || targetName.trim().isEmpty()) {
+            admin.closeInventory();
+            return;
+        }
+
+        Player onlineTarget = Bukkit.getPlayerExact(targetName);
+        int slot = event.getRawSlot();
+
+        if (isMain) {
+            if (slot == 10) {
+                admin.closeInventory();
+                applyWarn(admin, targetName, onlineTarget, "مخالفة قوانين السيرفر");
+            } else if (slot == 12) {
+                if (onlineTarget != null) {
+                    onlineTarget.kickPlayer(ChatColor.RED + "You have been kicked by an administrator.");
+                    admin.sendMessage(ChatColor.GREEN + "Kicked " + targetName + ".");
+                } else {
+                    admin.sendMessage(ChatColor.RED + "Player " + targetName + " is not online.");
+                }
+                admin.closeInventory();
+            } else if (slot == 14) {
+                applyBan(admin, targetName, onlineTarget, 24L * 60L * 60L * 1000L, "1d", "Banned by administrator");
+                admin.closeInventory();
+            } else if (slot == 16) {
+                admin.openInventory(createMuteDurationsGui(targetName));
+            }
+            return;
+        }
+
+        if (isMuteMenu) {
+            if (slot == 10) {
+                selectDuration(admin, targetName, 5L * 60L * 1000L, "5m");
+            } else if (slot == 11) {
+                selectDuration(admin, targetName, 15L * 60L * 1000L, "15m");
+            } else if (slot == 12) {
+                selectDuration(admin, targetName, 30L * 60L * 1000L, "30m");
+            } else if (slot == 13) {
+                selectDuration(admin, targetName, 60L * 60L * 1000L, "1h");
+            } else if (slot == 14) {
+                selectDuration(admin, targetName, 6L * 60L * 60L * 1000L, "6h");
+            } else if (slot == 15) {
+                selectDuration(admin, targetName, 24L * 60L * 60L * 1000L, "24h");
+            } else if (slot == 22) {
+                admin.openInventory(createMainPunishGui(targetName));
+            }
+            return;
+        }
+
+        if (isReasonMenu) {
+            if (slot == 11) {
+                confirmMute(admin, onlineTarget, "Spam");
+            } else if (slot == 13) {
+                confirmMute(admin, onlineTarget, "Bad Words");
+            } else if (slot == 15) {
+                confirmMute(admin, onlineTarget, "Advertising");
+            } else if (slot == 22) {
+                admin.openInventory(createMuteDurationsGui(targetName));
+            }
+        }
+    }
+
+    private void selectDuration(Player admin, String targetName, long durationMillis, String durationText) {
+        PendingMute existing = pendingMutes.get(admin.getUniqueId());
+        boolean fromWarn = existing != null && existing.fromWarn && existing.targetName.equalsIgnoreCase(targetName);
+        pendingMutes.put(admin.getUniqueId(), new PendingMute(targetName, durationMillis, durationText, fromWarn));
+        admin.openInventory(createReasonGui(targetName, durationText));
+    }
+
+    private void confirmMute(Player admin, Player onlineTarget, String reason) {
+        PendingMute pending = pendingMutes.remove(admin.getUniqueId());
+        if (pending == null) {
+            admin.closeInventory();
+            return;
+        }
+
+        if (onlineTarget == null) {
+            admin.sendMessage(ChatColor.RED + "Player " + pending.targetName + " must be online to apply mute.");
+            admin.closeInventory();
+            return;
+        }
+
+        applyMuteDirect(admin, onlineTarget, pending.durationMillis, pending.durationText, reason, pending.fromWarn);
+        admin.closeInventory();
+    }
