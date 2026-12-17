@@ -212,4 +212,64 @@ public class PunishPlugin extends JavaPlugin implements Listener {
     private void toggleFreeze(Player admin, Player target) {
         UUID id = target.getUniqueId();
         if (frozen.remove(id)) {
-            target
+            target.sendTitle(ChatColor.GREEN + "تم فك التجميد", ChatColor.YELLOW + "يمكنك التحرك", 10, 40, 10);
+            target.sendMessage(ChatColor.GREEN + "تم فك التجميد عنك.");
+            admin.sendMessage(ChatColor.GREEN + "تم فك التجميد عن " + target.getName());
+            return;
+        }
+        frozen.add(id);
+        target.teleport(jailLoc != null ? jailLoc : admin.getLocation());
+        target.sendTitle(ChatColor.RED + "أنت مجمّد!", ChatColor.YELLOW + "الإدارة تتحقق منك؛ لا تخرج", 10, 70, 10);
+        target.sendMessage(ChatColor.RED + "تم تجميدك ونقلك لمكان التحقيق.");
+        playSoundSafe(target, Sound.BLOCK_ANVIL_LAND, 0.8f);
+        admin.sendMessage(ChatColor.GREEN + "تم تجميد " + target.getName() + " ونقله لمكان الحبس.");
+    }
+
+    @EventHandler
+    public void onMove(PlayerMoveEvent e) {
+        if (!frozen.contains(e.getPlayer().getUniqueId()) || e.getTo() == null) return;
+        Location f = e.getFrom(), t = e.getTo();
+        if (f.getX() != t.getX() || f.getY() != t.getY() || f.getZ() != t.getZ()) {
+            Location lock = f.clone();
+            lock.setYaw(t.getYaw());
+            lock.setPitch(t.getPitch());
+            e.setTo(lock);
+        }
+    }
+
+    @EventHandler
+    public void onBreak(BlockBreakEvent e) {
+        if (frozen.contains(e.getPlayer().getUniqueId())) e.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onPlace(BlockPlaceEvent e) {
+        if (frozen.contains(e.getPlayer().getUniqueId())) e.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onDamage(EntityDamageByEntityEvent e) {
+        if (e.getDamager() instanceof Player && frozen.contains(e.getDamager().getUniqueId())) e.setCancelled(true);
+        if (e.getEntity() instanceof Player && frozen.contains(e.getEntity().getUniqueId())) e.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onQuit(PlayerQuitEvent e) {
+        if (frozen.remove(e.getPlayer().getUniqueId())) {
+            String alert = ChatColor.DARK_RED + "[تنبيه] " + ChatColor.RED + e.getPlayer().getName() + " خرج وهو مجمّد!";
+            for (Player p : Bukkit.getOnline
+    private Inventory mainGui(String target) {
+        Inventory inv = Bukkit.createInventory(null, 27, MAIN_GUI + target);
+        inv.setItem(10, item(Material.PAPER, ChatColor.YELLOW + "Warn", Arrays.asList(ChatColor.GRAY + "Max 2 warns -> Mute")));
+        inv.setItem(12, item(Material.BLAZE_POWDER, ChatColor.GOLD + "Kick", Arrays.asList(ChatColor.GRAY + "Kick player")));
+        inv.setItem(14, item(Material.RED_WOOL, ChatColor.RED + "Ban (1d)", Arrays.asList(ChatColor.GRAY + "Ban 1 day")));
+        inv.setItem(16, item(Material.YELLOW_WOOL, ChatColor.GREEN + "Mute", Arrays.asList(ChatColor.GRAY + "Select duration")));
+        return inv;
+    }
+
+    private Inventory durationsGui(String target) {
+        Inventory inv = Bukkit.createInventory(null, 27, MUTE_GUI + target);
+        inv.setItem(10, item(Material.LIME_WOOL, ChatColor.GREEN + "5m", Arrays.asList(ChatColor.GRAY + target)));
+        inv.setItem(11, item(Material.LIGHT_BLUE_WOOL, ChatColor.AQUA + "15m", Arrays.asList(ChatColor.GRAY + target)));
+        inv.setItem(12, item(Material.YELLOW_WOOL, ChatColor.YELLOW + "30m", Arrays.asList(ChatColor.GRAY + target)));
+        inv.setItem(13, item(Material.ORANGE
