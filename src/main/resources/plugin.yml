@@ -4,10 +4,25 @@ main: com.huss.punishgui.PunishPlugin
 api-version: '1.21'
 commands:
   punish:
-    description: Open timed mute GUI for a player
-    usage: /punish <player>
+    description: Open timed mute GUI for a player or run punishment actions
+    usage: /punish <player> [warn|ban|mute|unmute|kick]
     permission: punishgui.use
+  freeze:
+    description: Freeze or unfreeze a player or set freeze location
+    usage: /freeze <player|setloc>
+    permission: punishgui.freeze
+  tp:
+    description: Teleport to an online player
+    usage: /tp <player>
+    permission: punishgui.tp
+  tphere:
+    description: Teleport an online player to your location
+    usage: /tphere <player>
+    permission: punishgui.tp
 permissions:
   punishgui.use:
     default: op
-    
+  punishgui.freeze:
+    default: op
+  punishgui.tp:
+    default: op
