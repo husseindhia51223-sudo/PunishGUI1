@@ -3,37 +3,46 @@ package com.huss.sentinelwatch;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.World;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
+import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.file.FileConfiguration;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.player.AsyncPlayerChatEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.plugin.java.JavaPlugin;
 
+import java.io.File;
+import java.io.IOException;
 import java.util.*;
 
 public class SentinelWatchPlugin extends JavaPlugin implements Listener {
 
-    private static final String MAIN_PREFIX = "§cPunish: ";
-    private static final String MUTE_MENU_PREFIX = "§6Mute Menu: ";
-    private static final String MUTE_REASON_PREFIX = "§eMute Reason: ";
+    private static final String MAIN_PREFIX = "§8§lPunish §c▸ §f";
+    private static final String MUTE_MENU_PREFIX = "§8§lMute §6▸ §f";
+    private static final String MUTE_REASON_PREFIX = "§8§lReason §e▸ §f";
 
     private final Map<UUID, Integer> warnings = new HashMap<>();
     private final Map<UUID, Long> mutedUntil = new HashMap<>();
     private final Map<UUID, String> muteReasons = new HashMap<>();
     private final Map<UUID, Long> pendingMuteDurationMs = new HashMap<>();
 
-    // تخزين اللاعبين المجمّدين واسم الشخص اللي جمّدهم
     private final Map<UUID, String> frozenBy = new HashMap<>();
     private final Map<UUID, Location> frozenLocations = new HashMap<>();
     private Location freezeSetLocation;
+
+    private File dataFile;
+    private FileConfiguration dataConfig;
 
     private final List<MuteDurationOption> durations = List.of(
             new MuteDurationOption("15 Minutes", "15m", 15 * 60 * 1000L, Material.LIME_CONCRETE),
@@ -47,10 +56,18 @@ public class SentinelWatchPlugin extends JavaPlugin implements Listener {
     @Override
     public void onEnable() {
         saveDefaultConfig();
+        initDataFile();
+        loadPersistentData();
         Bukkit.getPluginManager().registerEvents(this, this);
 
-        // إبقاء العنوان الأزرق ظاهر على الشاشة للاعبين المجمّدين
         Bukkit.getScheduler().runTaskTimer(this, () -> {
+            long now = System.currentTimeMillis();
+            mutedUntil.entrySet().removeIf(e -> {
+                boolean expired = now >= e.getValue();
+                if (expired) muteReasons.remove(e.getKey());
+                return expired;
+            });
+
             for (Map.Entry<UUID, String> entry : frozenBy.entrySet()) {
                 Player p = Bukkit.getPlayer(entry.getKey());
                 if (p != null && p.isOnline()) {
@@ -60,14 +77,142 @@ public class SentinelWatchPlugin extends JavaPlugin implements Listener {
         }, 40L, 40L);
     }
 
-    private void sendFrozenTitle(Player target, String byName) {
-        target.sendTitle(
-                "§9§lYOU ARE FROZEN",
-                "§bFrozen by §f" + byName,
-                0,
-                60,
-                10
+    @Override
+    public void onDisable() {
+        savePersistentData();
+    }
+
+    private void initDataFile() {
+        if (!getDataFolder().exists()) {
+            getDataFolder().mkdirs();
+        }
+        dataFile = new File(getDataFolder(), "punishments.yml");
+        dataConfig = YamlConfiguration.loadConfiguration(dataFile);
+    }
+
+    private void loadPersistentData() {
+        warnings.clear();
+        mutedUntil.clear();
+        muteReasons.clear();
+        frozenBy.clear();
+        frozenLocations.clear();
+
+        long now = System.currentTimeMillis();
+
+        ConfigurationSection warnsSec = dataConfig.getConfigurationSection("warnings");
+        if (warnsSec != null) {
+            for (String key : warnsSec.getKeys(false)) {
+                try {
+                    warnings.put(UUID.fromString(key), warnsSec.getInt(key, 0));
+                } catch (IllegalArgumentException ignored) { }
+            }
+        }
+
+        ConfigurationSection mutesSec = dataConfig.getConfigurationSection("mutes");
+        if (mutesSec != null) {
+            for (String key : mutesSec.getKeys(false)) {
+                try {
+                    UUID uuid = UUID.fromString(key);
+                    long until = mutesSec.getLong(key + ".until", 0L);
+                    if (until > now) {
+                        mutedUntil.put(uuid, until);
+                        muteReasons.put(uuid, mutesSec.getString(key + ".reason", "Rule Violation"));
+                    }
+                } catch (IllegalArgumentException ignored) { }
+            }
+        }
+
+        ConfigurationSection freezeSec = dataConfig.getConfigurationSection("frozen");
+        if (freezeSec != null) {
+            for (String key : freezeSec.getKeys(false)) {
+                try {
+                    UUID uuid = UUID.fromString(key);
+                    String by = freezeSec.getString(key + ".by", "Staff");
+                    frozenBy.put(uuid, by);
+                    Location loc = readLocation(freezeSec.getConfigurationSection(key + ".loc"));
+                    if (loc != null) frozenLocations.put(uuid, loc);
+                } catch (IllegalArgumentException ignored) { }
+            }
+        }
+
+        freezeSetLocation = readLocation(dataConfig.getConfigurationSection("freeze-setloc"));
+    }
+
+    private void savePersistentData() {
+        if (dataConfig == null || dataFile == null) return;
+
+        dataConfig.set("warnings", null);
+        for (Map.Entry<UUID, Integer> e : warnings.entrySet()) {
+            dataConfig.set("warnings." + e.getKey(), e.getValue());
+        }
+
+        dataConfig.set("mutes", null);
+        long now = System.currentTimeMillis();
+        for (Map.Entry<UUID, Long> e : mutedUntil.entrySet()) {
+            if (e.getValue() > now) {
+                String base = "mutes." + e.getKey();
+                dataConfig.set(base + ".until", e.getValue());
+                dataConfig.set(base + ".reason", muteReasons.getOrDefault(e.getKey(), "Rule Violation"));
+            }
+        }
+
+        dataConfig.set("frozen", null);
+        for (Map.Entry<UUID, String> e : frozenBy.entrySet()) {
+            String base = "frozen." + e.getKey();
+            dataConfig.set(base + ".by", e.getValue());
+            Location loc = frozenLocations.get(e.getKey());
+            if (loc != null) writeLocation(base + ".loc", loc);
+        }
+
+        dataConfig.set("freeze-setloc", null);
+        if (freezeSetLocation != null) writeLocation("freeze-setloc", freezeSetLocation);
+
+        try {
+            dataConfig.save(dataFile);
+        } catch (IOException ex) {
+            getLogger().warning("Failed to save punishments.yml: " + ex.getMessage());
+        }
+    }
+
+    private void writeLocation(String path, Location loc) {
+        if (loc.getWorld() == null) return;
+        dataConfig.set(path + ".world", loc.getWorld().getName());
+        dataConfig.set(path + ".x", loc.getX());
+        dataConfig.set(path + ".y", loc.getY());
+        dataConfig.set(path + ".z", loc.getZ());
+        dataConfig.set(path + ".yaw", loc.getYaw());
+        dataConfig.set(path + ".pitch", loc.getPitch());
+    }
+
+    private Location readLocation(ConfigurationSection sec) {
+        if (sec == null) return null;
+        String worldName = sec.getString("world");
+        if (worldName == null) return null;
+        World w = Bukkit.getWorld(worldName);
+        if (w == null) return null;
+        return new Location(
+                w,
+                sec.getDouble("x"),
+                sec.getDouble("y"),
+                sec.getDouble("z"),
+                (float) sec.getDouble("yaw"),
+                (float) sec.getDouble("pitch")
         );
+    }
+
+    private void sendFrozenTitle(Player target, String byName) {
+        target.sendTitle("§9§lYOU ARE FROZEN", "§bFrozen by §f" + byName, 0, 60, 10);
+    }
+
+    @EventHandler
+    public void onPlayerJoin(PlayerJoinEvent event) {
+        Player p = event.getPlayer();
+        UUID uuid = p.getUniqueId();
+        if (frozenBy.containsKey(uuid)) {
+            Location loc = frozenLocations.get(uuid);
+            if (loc != null) p.teleport(loc);
+            sendFrozenTitle(p, frozenBy.get(uuid));
+        }
     }
 
     @Override
@@ -76,7 +221,7 @@ public class SentinelWatchPlugin extends JavaPlugin implements Listener {
 
         if (name.equals("freeze")) {
             if (!sender.hasPermission("sentinelwatch.freeze")) {
-                sender.sendMessage("§cليس لديك صلاحية لاستخدام هذا الأمر.");
+                sender.sendMessage("§cليس لديك صلاحية.");
                 return true;
             }
             if (args.length < 1) {
@@ -89,7 +234,8 @@ public class SentinelWatchPlugin extends JavaPlugin implements Listener {
                     return true;
                 }
                 freezeSetLocation = p.getLocation().clone();
-                p.sendMessage("§aتم تحديد موقع الفريز.");
+                savePersistentData();
+                p.sendMessage("§aتم حفظ موقع الفريز.");
                 return true;
             }
 
@@ -105,6 +251,7 @@ public class SentinelWatchPlugin extends JavaPlugin implements Listener {
             if (frozenBy.containsKey(uuid)) {
                 frozenBy.remove(uuid);
                 frozenLocations.remove(uuid);
+                savePersistentData();
                 target.resetTitle();
                 target.sendMessage("§aتم فك الفريز عنك بواسطة §f" + staffName);
                 sender.sendMessage("§aتم فك الفريز عن §f" + target.getName());
@@ -112,19 +259,17 @@ public class SentinelWatchPlugin extends JavaPlugin implements Listener {
                 frozenBy.put(uuid, staffName);
                 Location loc = (freezeSetLocation != null) ? freezeSetLocation.clone() : target.getLocation().clone();
                 frozenLocations.put(uuid, loc);
+                savePersistentData();
                 target.teleport(loc);
                 sendFrozenTitle(target, staffName);
-                target.sendMessage("§9تم تجميدك بواسطة §f" + staffName + "§9. لا يمكنك الحركة أو التكسير أو الكتابة.");
-                sender.sendMessage("§aتم تجميد §f" + target.getName());
+                sender.sendMessage("§aتم تجميد §f" + target.getName() + " (محفوظ حتى بعد إعادة التشغيل).");
             }
             return true;
         }
 
-        if (!name.equals("punish")) {
-            return false;
-        }
+        if (!name.equals("punish")) return false;
         if (!sender.hasPermission("sentinelwatch.use")) {
-            sender.sendMessage("§cليس لديك صلاحية لاستخدام هذا الأمر.");
+            sender.sendMessage("§cليس لديك صلاحية.");
             return true;
         }
         if (args.length < 1) {
@@ -137,15 +282,14 @@ public class SentinelWatchPlugin extends JavaPlugin implements Listener {
 
         if (args.length == 1) {
             if (!(sender instanceof Player staff)) {
-                sender.sendMessage("§cفتح القائمة يتطلب أن تكون لاعباً داخل السيرفر.");
+                sender.sendMessage("§cفتح القائمة يتطلب أن تكون لاعباً.");
                 return true;
             }
             openPunishMenu(staff, targetName);
             return true;
         }
 
-        String action = args[1].toLowerCase(Locale.ROOT);
-        switch (action) {
+        switch (args[1].toLowerCase(Locale.ROOT)) {
             case "warn" -> applyWarn(sender, target, targetName);
             case "kick" -> applyKick(sender, target, targetName);
             case "ban" -> applyBan(sender, target, targetName, "مخالفة قوانين السيرفر");
@@ -156,68 +300,63 @@ public class SentinelWatchPlugin extends JavaPlugin implements Listener {
         return true;
     }
 
-    @EventHandler
-    public void onBlockBreak(BlockBreakEvent event) {
-        if (frozenBy.containsKey(event.getPlayer().getUniqueId())) {
-            event.setCancelled(true);
-            Player p = event.getPlayer();
-            sendFrozenTitle(p, frozenBy.get(p.getUniqueId()));
-        }
-    }
-
-    @EventHandler
-    public void onPlayerMove(PlayerMoveEvent event) {
-        UUID uuid = event.getPlayer().getUniqueId();
-        if (!frozenBy.containsKey(uuid)) return;
-
-        Location from = event.getFrom();
-        Location to = event.getTo();
-        if (to == null) return;
-
-        if (from.getX() != to.getX() || from.getY() != to.getY() || from.getZ() != to.getZ()) {
-            Location locked = frozenLocations.getOrDefault(uuid, from).clone();
-            locked.setYaw(to.getYaw());
-            locked.setPitch(to.getPitch());
-            event.setTo(locked);
-        }
-    }
-
     private void openPunishMenu(Player staff, String targetName) {
         Inventory inv = Bukkit.createInventory(null, 27, MAIN_PREFIX + targetName);
+        fillBorder(inv, Material.GRAY_STAINED_GLASS_PANE);
 
-        inv.setItem(10, makeItem(Material.PAPER, "§eWarn",
-                List.of("§7Target: §f" + targetName, "§7Warn Player (Max 2 warns)")));
-        inv.setItem(11, makeItem(Material.BLAZE_POWDER, "§cBan",
-                List.of("§7Target: §f" + targetName, "§7Ban Player")));
-        inv.setItem(12, makeItem(Material.REDSTONE_BLOCK, "§6Mute",
-                List.of("§7Target: §f" + targetName, "§7Open Mute Duration Menu")));
-        inv.setItem(13, makeItem(Material.GOLD_BLOCK, "§aKick",
-                List.of("§7Target: §f" + targetName, "§7Kick Player")));
-        inv.setItem(15, makeItem(Material.EMERALD_BLOCK, "§bUnmute",
-                List.of("§7Target: §f" + targetName, "§7Remove active mute")));
+        inv.setItem(10, makeStyledItem(Material.WRITABLE_BOOK, "§e§lWARN", "punish-warn-cmd",
+                List.of("§7Player: §f" + targetName, "§e2 Warns §7→ Opens Mute Duration Menu")));
+        inv.setItem(11, makeStyledItem(Material.BARRIER, "§c§lBAN", "punish-ban-cmd",
+                List.of("§7Player: §f" + targetName, "§cPermanent/Console Ban")));
+        inv.setItem(12, makeStyledItem(Material.BELL, "§6§lMUTE", "punish-mute-cmd",
+                List.of("§7Player: §f" + targetName, "§6Choose Duration + Unmute")));
+        inv.setItem(13, makeStyledItem(Material.IRON_DOOR, "§a§lKICK", "punish-kick-cmd",
+                List.of("§7Player: §f" + targetName, "§aKick from Server")));
+        inv.setItem(14, makeStyledItem(Material.PACKED_ICE, "§b§lFREEZE", "punish-freeze-cmd",
+                List.of("§7Player: §f" + targetName, "§bToggle Persistent Freeze")));
+        inv.setItem(16, makeStyledItem(Material.LIME_DYE, "§2§lUNMUTE", "punish-unmute-cmd",
+                List.of("§7Player: §f" + targetName, "§2Remove Mute Immediately")));
 
         staff.openInventory(inv);
     }
 
     private void openMuteDurationMenu(Player staff, String targetName) {
         Inventory inv = Bukkit.createInventory(null, 27, MUTE_MENU_PREFIX + targetName);
+        fillBorder(inv, Material.BLACK_STAINED_GLASS_PANE);
+
         int slot = 10;
         for (MuteDurationOption opt : durations) {
-            inv.setItem(slot++, makeItem(opt.icon(), "§a" + opt.label(),
-                    List.of("§7Target: §f" + targetName, "§7Duration: §f" + opt.shortLabel())));
+            inv.setItem(slot++, makeStyledItem(opt.icon(), "§a§l" + opt.label(), "mute-dur-" + opt.shortLabel(),
+                    List.of("§7Player: §f" + targetName, "§7Duration: §f" + opt.shortLabel())));
         }
+
+        // زر Unmute على اليمين داخل قائمة الميوت
+        inv.setItem(16, makeStyledItem(Material.LIME_DYE, "§2§lUNMUTE", "mute-unmute",
+                List.of("§7Player: §f" + targetName, "§2Remove active mute")));
+
         staff.openInventory(inv);
     }
 
     private void openMuteReasonMenu(Player staff, String targetName, long durationMs) {
         Inventory inv = Bukkit.createInventory(null, 27, MUTE_REASON_PREFIX + targetName);
+        fillBorder(inv, Material.GRAY_STAINED_GLASS_PANE);
+
         int slot = 10;
         for (String reason : reasons) {
-            inv.setItem(slot++, makeItem(Material.NAME_TAG, "§e" + reason,
-                    List.of("§7Target: §f" + targetName, "§7Reason: §f" + reason)));
+            inv.setItem(slot++, makeStyledItem(Material.NAME_TAG, "§e§l" + reason, "mute-reason",
+                    List.of("§7Player: §f" + targetName, "§7Duration: §f" + formatShort(durationMs), "§7Reason: §f" + reason)));
         }
         pendingMuteDurationMs.put(staff.getUniqueId(), durationMs);
         staff.openInventory(inv);
+    }
+
+    private void fillBorder(Inventory inv, Material pane) {
+        ItemStack glass = makeStyledItem(pane, " ", null, List.of());
+        for (int i = 0; i < inv.getSize(); i++) {
+            if (i < 9 || i >= 18 || i % 9 == 0 || i % 9 == 8) {
+                inv.setItem(i, glass);
+            }
+        }
     }
 
     @EventHandler
@@ -246,7 +385,11 @@ public class SentinelWatchPlugin extends JavaPlugin implements Listener {
                     staff.closeInventory();
                     applyKick(staff, target, targetName);
                 }
-                case 15 -> {
+                case 14 -> {
+                    staff.closeInventory();
+                    Bukkit.dispatchCommand(staff, "freeze " + targetName);
+                }
+                case 16 -> {
                     staff.closeInventory();
                     applyUnmute(staff, target, targetName);
                 }
@@ -255,16 +398,21 @@ public class SentinelWatchPlugin extends JavaPlugin implements Listener {
         } else if (title.startsWith(MUTE_MENU_PREFIX)) {
             event.setCancelled(true);
             String targetName = title.substring(MUTE_MENU_PREFIX.length());
-            int slot = event.getRawSlot() - 10;
-            if (slot >= 0 && slot < durations.size()) {
-                openMuteReasonMenu(staff, targetName, durations.get(slot).durationMs());
+            if (event.getRawSlot() == 16) {
+                staff.closeInventory();
+                applyUnmute(staff, Bukkit.getPlayerExact(targetName), targetName);
+                return;
+            }
+            int idx = event.getRawSlot() - 10;
+            if (idx >= 0 && idx < durations.size()) {
+                openMuteReasonMenu(staff, targetName, durations.get(idx).durationMs());
             }
         } else if (title.startsWith(MUTE_REASON_PREFIX)) {
             event.setCancelled(true);
             String targetName = title.substring(MUTE_REASON_PREFIX.length());
-            int slot = event.getRawSlot() - 10;
-            if (slot >= 0 && slot < reasons.size()) {
-                String reason = reasons.get(slot);
+            int idx = event.getRawSlot() - 10;
+            if (idx >= 0 && idx < reasons.size()) {
+                String reason = reasons.get(idx);
                 long durationMs = pendingMuteDurationMs.getOrDefault(staff.getUniqueId(), 15 * 60 * 1000L);
                 Player target = Bukkit.getPlayerExact(targetName);
                 staff.closeInventory();
@@ -274,29 +422,48 @@ public class SentinelWatchPlugin extends JavaPlugin implements Listener {
     }
 
     @EventHandler
+    public void onBlockBreak(BlockBreakEvent event) {
+        if (frozenBy.containsKey(event.getPlayer().getUniqueId())) {
+            event.setCancelled(true);
+            Player p = event.getPlayer();
+            sendFrozenTitle(p, frozenBy.get(p.getUniqueId()));
+        }
+    }
+
+    @EventHandler
+    public void onPlayerMove(PlayerMoveEvent event) {
+        UUID uuid = event.getPlayer().getUniqueId();
+        if (!frozenBy.containsKey(uuid)) return;
+        Location from = event.getFrom();
+        Location to = event.getTo();
+        if (to == null) return;
+        if (from.getX() != to.getX() || from.getY() != to.getY() || from.getZ() != to.getZ()) {
+            Location locked = frozenLocations.getOrDefault(uuid, from).clone();
+            locked.setYaw(to.getYaw());
+            locked.setPitch(to.getPitch());
+            event.setTo(locked);
+        }
+    }
+
+    @EventHandler
     public void onPlayerChat(AsyncPlayerChatEvent event) {
         UUID uuid = event.getPlayer().getUniqueId();
-
-        // منع الكتابة بالشات أثناء الفريز
         if (frozenBy.containsKey(uuid)) {
             event.setCancelled(true);
-            String byName = frozenBy.get(uuid);
-            event.getPlayer().sendMessage("§9لا يمكنك الكتابة بالشات وأنت مجمّد بواسطة §f" + byName);
+            event.getPlayer().sendMessage("§9لا يمكنك الكتابة بالشات وأنت مجمّد بواسطة §f" + frozenBy.get(uuid));
             return;
         }
-
         Long until = mutedUntil.get(uuid);
         if (until == null) return;
-
         if (System.currentTimeMillis() >= until) {
             mutedUntil.remove(uuid);
             muteReasons.remove(uuid);
+            savePersistentData();
             return;
         }
         event.setCancelled(true);
-        String reason = muteReasons.getOrDefault(uuid, "Mute");
         long leftSec = Math.max(1L, (until - System.currentTimeMillis()) / 1000L);
-        event.getPlayer().sendMessage("§cأنت مكتوم حالياً. السبب: §f" + reason + " §7(" + leftSec + "s)");
+        event.getPlayer().sendMessage("§cأنت مكتوم. السبب: §f" + muteReasons.getOrDefault(uuid, "Mute") + " §7(" + leftSec + "s)");
     }
 
     private void applyWarn(CommandSender staff, Player target, String targetName) {
@@ -308,65 +475,8 @@ public class SentinelWatchPlugin extends JavaPlugin implements Listener {
             target.sendTitle("§cتحذير!", "§eالسبب: مخالفة قوانين السيرفر (" + count + "/2)", 10, 60, 10);
         }
         Bukkit.broadcastMessage("§c[تحذير] §fتم تحذير §e" + targetName + " §7(" + count + "/2)");
+
         if (count >= 2) {
-            applyKick(staff, target, targetName);
             warnings.put(uuid, 0);
-        }
-    }
-
-    private void applyKick(CommandSender staff, Player target, String targetName) {
-        if (target != null) {
-            target.kickPlayer("§cتم طردك من السيرفر بسبب مخالفة القوانين.");
-        }
-        staff.sendMessage("§aتم طرد §f" + targetName);
-    }
-
-    private void applyBan(CommandSender staff, Player target, String targetName, String reason) {
-        Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "ban " + targetName + " " + reason);
-        if (target != null) {
-            target.kickPlayer("§cتم حظرك: " + reason);
-        }
-        staff.sendMessage("§aتم حظر §f" + targetName);
-    }
-
-    private void applyMute(CommandSender staff, Player target, String targetName, long durationMs, String shortLabel, String reason) {
-        UUID uuid = target != null ? target.getUniqueId() : Bukkit.getOfflinePlayer(targetName).getUniqueId();
-        mutedUntil.put(uuid, System.currentTimeMillis() + durationMs);
-        muteReasons.put(uuid, reason);
-        staff.sendMessage("§aتم كتم §f" + targetName + " §7(" + shortLabel + " - " + reason + ")");
-        if (target != null) {
-            target.sendMessage("§cتم كتمك لمدة §f" + shortLabel + " §cالسبب: §f" + reason);
-        }
-    }
-
-    private void applyUnmute(CommandSender staff, Player target, String targetName) {
-        UUID uuid = target != null ? target.getUniqueId() : Bukkit.getOfflinePlayer(targetName).getUniqueId();
-        mutedUntil.remove(uuid);
-        muteReasons.remove(uuid);
-        staff.sendMessage("§aتم فك الكتم عن §f" + targetName);
-        if (target != null) {
-            target.sendMessage("§aتم فك الكتم عنك.");
-        }
-    }
-
-    private ItemStack makeItem(Material mat, String name, List<String> lore) {
-        ItemStack item = new ItemStack(mat);
-        ItemMeta meta = item.getItemMeta();
-        if (meta != null) {
-            meta.setDisplayName(name);
-            meta.setLore(lore);
-            item.setItemMeta(meta);
-        }
-        return item;
-    }
-
-    private String formatShort(long ms) {
-        long mins = ms / 60000L;
-        if (mins < 60) return mins + "m";
-        long hours = mins / 60L;
-        if (hours < 24) return hours + "h";
-        return (hours / 24L) + "d";
-    }
-
-    private record MuteDurationOption(String label, String shortLabel, long durationMs, Material icon) { }
-}
+            savePersistentData();
+            if (staff ins
