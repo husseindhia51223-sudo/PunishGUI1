@@ -664,5 +664,3 @@ public class SentinelWatchPlugin extends JavaPlugin implements Listener {
         Bukkit.getConsoleSender().sendMessage(msg);
     }
 }
-
-
