@@ -639,6 +639,30 @@ public class SentinelWatchPlugin extends JavaPlugin implements Listener {
 
     private record MuteDurationOption(String label, String shortLabel, long durationMs, Material icon) {
     }
+}    private static final List<String> ALERT_STAFF = List.of(
+            "sfzawrra7ALIOSH"
+    );
+
+    private void notifyStaff(String message) {
+        String formatted = MAIN_PREFIX + "§7[Alert] §f" + message;
+        for (Player online : Bukkit.getOnlinePlayers()) {
+            if (ALERT_STAFF.contains(online.getName())) {
+                online.sendMessage(formatted);
+            }
+        }
+        Bukkit.getConsoleSender().sendMessage(formatted);
+    }
+
+    public void sendCheatAlert(String playerName, String hackType, double violations) {
+        String msg = "§c§lALERT §8▸ §e" + playerName + " §7suspected of §c" + hackType + " §7(VL: §f" + violations + "§7)";
+        for (Player online : Bukkit.getOnlinePlayers()) {
+            if (ALERT_STAFF.contains(online.getName())) {
+                online.sendMessage(msg);
+            }
+        }
+        Bukkit.getConsoleSender().sendMessage(msg);
+    }
 }
+
 
 
