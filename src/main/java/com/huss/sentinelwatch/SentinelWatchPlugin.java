@@ -213,7 +213,272 @@ public class SentinelWatchPlugin extends JavaPlugin implements Listener {
         if (loc.getWorld() == null) {
             return;
         }
-        dataConfig.set(
+        dataConfig.set(path + ".world", loc.getWorld().getName());
+        dataConfig.set(path + ".x", loc.getX());
+        dataConfig.set(path + ".y", loc.getY());
+        dataConfig.set(path + ".z", loc.getZ());
+        dataConfig.set(path + ".yaw", loc.getYaw());
+        dataConfig.set(path + ".pitch", loc.getPitch());
+    }
+
+    private Location readLocation(ConfigurationSection sec) {
+        if (sec == null) {
+            return null;
+        }
+        String worldName = sec.getString("world");
+        if (worldName == null) {
+            return null;
+        }
+        World world = Bukkit.getWorld(worldName);
+        if (world == null) {
+            return null;
+        }
+        return new Location(
+                world,
+                sec.getDouble("x"),
+                sec.getDouble("y"),
+                sec.getDouble("z"),
+                (float) sec.getDouble("yaw"),
+                (float) sec.getDouble("pitch")
+        );
+    }
+
+    private void sendFrozenTitle(Player target, String byName) {
+        target.sendTitle("§9§lYOU ARE FROZEN", "§bFrozen by §f" + byName, 0, 60, 10);
+    }
+
+    @EventHandler
+    public void onPlayerJoin(PlayerJoinEvent event) {
+        Player player = event.getPlayer();
+        UUID uuid = player.getUniqueId();
+        if (frozenBy.containsKey(uuid)) {
+            Location loc = frozenLocations.get(uuid);
+            if (loc != null) {
+                player.teleport(loc);
+            }
+            sendFrozenTitle(player, frozenBy.get(uuid));
+        }
+    }
+
+    @Override
+    public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
+        String name = cmd.getName().toLowerCase(Locale.ROOT);
+
+        if (name.equals("freeze")) {
+            return handleFreezeCommand(sender, args);
+        }
+        if (!name.equals("punish")) {
+            return false;
+        }
+        if (!sender.hasPermission("sentinelwatch.use")) {
+            sender.sendMessage("§cليس لديك صلاحية.");
+            return true;
+        }
+        if (args.length < 1) {
+            sender.sendMessage("§eالاستخدام: /punish <player> [warn|ban|mute|unmute|kick]");
+            return true;
+        }
+
+        String targetName = args[0];
+        Player target = Bukkit.getPlayerExact(targetName);
+
+        if (args.length == 1) {
+            if (!(sender instanceof Player staff)) {
+                sender.sendMessage("§cفتح القائمة يتطلب أن تكون لاعباً.");
+                return true;
+            }
+            openPunishMenu(staff, targetName);
+            return true;
+        }
+
+        switch (args[1].toLowerCase(Locale.ROOT)) {
+            case "warn" -> applyWarn(sender, target, targetName);
+            case "kick" -> applyKick(sender, target, targetName);
+            case "ban" -> applyBan(sender, target, targetName, "مخالفة قوانين السيرفر");
+            case "mute" -> applyMute(sender, target, targetName, 15 * 60 * 1000L, "15m", "Spam");
+            case "unmute" -> applyUnmute(sender, target, targetName);
+            default -> sender.sendMessage("§eالاستخدام: /punish <player> [warn|ban|mute|unmute|kick]");
+        }
+        return true;
+    }
+
+    private boolean handleFreezeCommand(CommandSender sender, String[] args) {
+        if (!sender.hasPermission("sentinelwatch.freeze")) {
+            sender.sendMessage("§cليس لديك صلاحية.");
+            return true;
+        }
+        if (args.length < 1) {
+            sender.sendMessage("§eالاستخدام: /freeze <player|setloc>");
+            return true;
+        }
+        if (args[0].equalsIgnoreCase("setloc")) {
+            if (!(sender instanceof Player player)) {
+                sender.sendMessage("§cهذا الأمر للاعبين فقط.");
+                return true;
+            }
+            freezeSetLocation = player.getLocation().clone();
+            saveStorage();
+            player.sendMessage("§aتم حفظ موقع الفريز.");
+            return true;
+        }
+
+        Player target = Bukkit.getPlayerExact(args[0]);
+        if (target == null) {
+            sender.sendMessage("§cاللاعب غير متصل.");
+            return true;
+        }
+
+        UUID uuid = target.getUniqueId();
+        String staffName = sender.getName();
+
+        if (frozenBy.containsKey(uuid)) {
+            frozenBy.remove(uuid);
+            frozenLocations.remove(uuid);
+            saveStorage();
+            target.resetTitle();
+            target.sendMessage("§aتم فك الفريز عنك بواسطة §f" + staffName);
+            sender.sendMessage("§aتم فك الفريز عن §f" + target.getName());
+        } else {
+            frozenBy.put(uuid, staffName);
+            Location loc = (freezeSetLocation != null) ? freezeSetLocation.clone() : target.getLocation().clone();
+            frozenLocations.put(uuid, loc);
+            saveStorage();
+            target.teleport(loc);
+            sendFrozenTitle(target, staffName);
+            sender.sendMessage("§aتم تجميد §f" + target.getName() + " (محفوظ حتى بعد إعادة التشغيل).");
+        }
+        return true;
+    }
+
+    private void openPunishMenu(Player staff, String targetName) {
+        Inventory inv = Bukkit.createInventory(null, 27, MAIN_PREFIX + targetName);
+        fillBorder(inv, Material.GRAY_STAINED_GLASS_PANE);
+
+        inv.setItem(10, makeStyledItem(Material.WRITABLE_BOOK, "§e§lWARN", "punish-warn-cmd",
+                List.of("§7Player: §f" + targetName, "§e2 Warns §7→ Opens Mute Duration Menu")));
+        inv.setItem(11, makeStyledItem(Material.BARRIER, "§c§lBAN", "punish-ban-cmd",
+                List.of("§7Player: §f" + targetName, "§cPermanent/Console Ban")));
+        inv.setItem(12, makeStyledItem(Material.BELL, "§6§lMUTE", "punish-mute-cmd",
+                List.of("§7Player: §f" + targetName, "§6Choose Duration + Unmute")));
+        inv.setItem(13, makeStyledItem(Material.IRON_DOOR, "§a§lKICK", "punish-kick-cmd",
+                List.of("§7Player: §f" + targetName, "§aKick from Server")));
+        inv.setItem(14, makeStyledItem(Material.PACKED_ICE, "§b§lFREEZE", "punish-freeze-cmd",
+                List.of("§7Player: §f" + targetName, "§bToggle Persistent Freeze")));
+        inv.setItem(16, makeStyledItem(Material.LIME_DYE, "§2§lUNMUTE", "punish-unmute-cmd",
+                List.of("§7Player: §f" + targetName, "§2Remove Mute Immediately")));
+
+        staff.openInventory(inv);
+    }
+
+    private void openMuteDurationMenu(Player staff, String targetName) {
+        Inventory inv = Bukkit.createInventory(null, 27, MUTE_MENU_PREFIX + targetName);
+        fillBorder(inv, Material.BLACK_STAINED_GLASS_PANE);
+
+        int slot = 10;
+        for (MuteDurationOption opt : durations) {
+            inv.setItem(slot++, makeStyledItem(opt.icon(), "§a§l" + opt.label(), "mute-dur-" + opt.shortLabel(),
+                    List.of("§7Player: §f" + targetName, "§7Duration: §f" + opt.shortLabel())));
+        }
+
+        inv.setItem(16, makeStyledItem(Material.LIME_DYE, "§2§lUNMUTE", "mute-unmute",
+                List.of("§7Player: §f" + targetName, "§2Remove active mute")));
+
+        staff.openInventory(inv);
+    }
+
+    private void openMuteReasonMenu(Player staff, String targetName, long durationMs) {
+        Inventory inv = Bukkit.createInventory(null, 27, MUTE_REASON_PREFIX + targetName);
+        fillBorder(inv, Material.GRAY_STAINED_GLASS_PANE);
+
+        int slot = 10;
+        for (String reason : reasons) {
+            inv.setItem(slot++, makeStyledItem(Material.NAME_TAG, "§e§l" + reason, "mute-reason",
+                    List.of(
+                            "§7Player: §f" + targetName,
+                            "§7Duration: §f" + formatShort(durationMs),
+                            "§7Reason: §f" + reason
+                    )));
+        }
+        pendingMuteDurationMs.put(staff.getUniqueId(), durationMs);
+        staff.openInventory(inv);
+    }
+
+    private void fillBorder(Inventory inv, Material pane) {
+        ItemStack glass = makeStyledItem(pane, " ", null, List.of());
+        for (int i = 0; i < inv.getSize(); i++) {
+            if (i < 9 || i >= 18 || i % 9 == 0 || i % 9 == 8) {
+                inv.setItem(i, glass);
+            }
+        }
+    }
+
+    @EventHandler
+    public void onInventoryClick(InventoryClickEvent event) {
+        if (!(event.getWhoClicked() instanceof Player staff)) {
+            return;
+        }
+        String title = event.getView().getTitle();
+        ItemStack clicked = event.getCurrentItem();
+        if (clicked == null || clicked.getType() == Material.AIR) {
+            return;
+        }
+
+        if (title.startsWith(MAIN_PREFIX)) {
+            event.setCancelled(true);
+            String targetName = title.substring(MAIN_PREFIX.length());
+            Player target = Bukkit.getPlayerExact(targetName);
+
+            switch (event.getRawSlot()) {
+                case 10 -> {
+                    staff.closeInventory();
+                    applyWarn(staff, target, targetName);
+                }
+                case 11 -> {
+                    staff.closeInventory();
+                    applyBan(staff, target, targetName, "مخالفة قوانين السيرفر");
+                }
+                case 12 -> openMuteDurationMenu(staff, targetName);
+                case 13 -> {
+                    staff.closeInventory();
+                    applyKick(staff, target, targetName);
+                }
+                case 14 -> {
+                    staff.closeInventory();
+                    Bukkit.dispatchCommand(staff, "freeze " + targetName);
+                }
+                case 16 -> {
+                    staff.closeInventory();
+                    applyUnmute(staff, target, targetName);
+                }
+                default -> {
+                }
+            }
+        } else if (title.startsWith(MUTE_MENU_PREFIX)) {
+            event.setCancelled(true);
+            String targetName = title.substring(MUTE_MENU_PREFIX.length());
+            if (event.getRawSlot() == 16) {
+                staff.closeInventory();
+                applyUnmute(staff, Bukkit.getPlayerExact(targetName), targetName);
+                return;
+            }
+            int idx = event.getRawSlot() - 10;
+            if (idx >= 0 && idx < durations.size()) {
+                openMuteReasonMenu(staff, targetName, durations.get(idx).durationMs());
+            }
+        } else if (title.startsWith(MUTE_REASON_PREFIX)) {
+            event.setCancelled(true);
+            String targetName = title.substring(MUTE_REASON_PREFIX.length());
+            int idx = event.getRawSlot() - 10;
+            if (idx >= 0 && idx < reasons.size()) {
+                String reason = reasons.get(idx);
+                long durationMs = pendingMuteDurationMs.getOrDefault(staff.getUniqueId(), 15 * 60 * 1000L);
+                Player target = Bukkit.getPlayerExact(targetName);
+                staff.closeInventory();
+                applyMute(staff, target, targetName, durationMs, formatShort(durationMs), reason);
+            }
+        }
+    }
+
     @EventHandler
     public void onBlockBreak(BlockBreakEvent event) {
         if (frozenBy.containsKey(event.getPlayer().getUniqueId())) {
@@ -258,112 +523,4 @@ public class SentinelWatchPlugin extends JavaPlugin implements Listener {
             mutedUntil.remove(uuid);
             muteReasons.remove(uuid);
             saveStorage();
-            return;
-        }
-        event.setCancelled(true);
-        long leftSec = Math.max(1L, (until - System.currentTimeMillis()) / 1000L);
-        event.getPlayer().sendMessage(
-                "§cأنت مكتوم. السبب: §f" + muteReasons.getOrDefault(uuid, "Mute") + " §7(" + leftSec + "s)"
-        );
-    }
-
-    private void applyWarn(CommandSender staff, Player target, String targetName) {
-        UUID uuid = target != null ? target.getUniqueId() : Bukkit.getOfflinePlayer(targetName).getUniqueId();
-        int count = warnings.getOrDefault(uuid, 0) + 1;
-        warnings.put(uuid, count);
-
-        if (target != null) {
-            target.sendTitle("§cتحذير!", "§eالسبب: مخالفة قوانين السيرفر (" + count + "/2)", 10, 60, 10);
-        }
-        Bukkit.broadcastMessage("§c[تحذير] §fتم تحذير §e" + targetName + " §7(" + count + "/2)");
-
-        if (count >= 2) {
-            warnings.put(uuid, 0);
-            saveStorage();
-            if (staff instanceof Player player) {
-                player.sendMessage("§6وصل اللاعب إلى تحذيرين — اختر مدة الميوت.");
-                openMuteDurationMenu(player, targetName);
-            } else {
-                applyMute(staff, target, targetName, 15 * 60 * 1000L, "15m", "2 Warnings");
-            }
-            return;
-        }
-        saveStorage();
-    }
-
-    private void applyKick(CommandSender staff, Player target, String targetName) {
-        if (target != null) {
-            target.kickPlayer("§cتم طردك من السيرفر.");
-        }
-        staff.sendMessage("§aتم طرد §f" + targetName);
-    }
-
-    private void applyBan(CommandSender staff, Player target, String targetName, String reason) {
-        Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "ban " + targetName + " " + reason);
-        if (target != null) {
-            target.kickPlayer("§cتم حظرك: " + reason);
-        }
-        staff.sendMessage("§aتم حظر §f" + targetName);
-    }
-
-    private void applyMute(
-            CommandSender staff,
-            Player target,
-            String targetName,
-            long durationMs,
-            String shortLabel,
-            String reason
-    ) {
-        UUID uuid = target != null ? target.getUniqueId() : Bukkit.getOfflinePlayer(targetName).getUniqueId();
-        mutedUntil.put(uuid, System.currentTimeMillis() + durationMs);
-        muteReasons.put(uuid, reason);
-        saveStorage();
-        staff.sendMessage("§aتم كتم §f" + targetName + " §7(" + shortLabel + " - " + reason + ")");
-        if (target != null) {
-            target.sendMessage("§cتم كتمك لمدة §f" + shortLabel + " §cالسبب: §f" + reason);
-        }
-    }
-
-    private void applyUnmute(CommandSender staff, Player target, String targetName) {
-        UUID uuid = target != null ? target.getUniqueId() : Bukkit.getOfflinePlayer(targetName).getUniqueId();
-        mutedUntil.remove(uuid);
-        muteReasons.remove(uuid);
-        saveStorage();
-        staff.sendMessage("§aتم فك الكتم عن §f" + targetName);
-        if (target != null) {
-            target.sendMessage("§aتم فك الكتم عنك.");
-        }
-    }
-
-    private ItemStack makeStyledItem(Material mat, String name, String configKey, List<String> lore) {
-        ItemStack item = new ItemStack(mat);
-        ItemMeta meta = item.getItemMeta();
-        if (meta != null) {
-            meta.setDisplayName(name);
-            meta.setLore(lore);
-            if (configKey != null) {
-                int cmd = getConfig().getInt("custom-model-data." + configKey, 0);
-                if (cmd > 0) {
-                    meta.setCustomModelData(cmd);
-                }
-            }
-            item.setItemMeta(meta);
-        }
-        return item;
-    }
-
-    private String formatShort(long ms) {
-        long mins = ms / 60000L;
-        if (mins < 60) {
-            return mins + "m";
-        }
-        long hours = mins / 60L;
-        if (hours < 24) {
-            return hours + "h";
-        }
-        return (hours / 24L) + "d";
-    }
-
-    private record MuteDurationOption(String label, String shortLabel, long durationMs, Material icon) {
-    }
-}
+   
