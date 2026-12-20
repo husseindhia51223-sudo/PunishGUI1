@@ -1,28 +1,40 @@
-name: PunishGUI
+name: SentinelWatch
 version: 1.0.0
-main: com.huss.punishgui.PunishPlugin
+main: com.huss.sentinelwatch.SentinelWatchPlugin
 api-version: '1.21'
 commands:
   punish:
     description: Open timed mute GUI for a player or run punishment actions
     usage: /punish <player> [warn|ban|mute|unmute|kick]
-    permission: punishgui.use
+    permission: sentinelwatch.use
   freeze:
     description: Freeze or unfreeze a player or set freeze location
     usage: /freeze <player|setloc>
-    permission: punishgui.freeze
+    permission: sentinelwatch.freeze
   tp:
     description: Teleport to an online player
     usage: /tp <player>
-    permission: punishgui.tp
+    permission: sentinelwatch.tp
   tphere:
     description: Teleport an online player to your location
     usage: /tphere <player>
-    permission: punishgui.tp
+    permission: sentinelwatch.tp
+  swalerts:
+    description: Toggle suspicion alerts in chat
+    usage: /swalerts
+    permission: sentinelwatch.staff
+  swban:
+    description: Run console ban commands for a player
+    usage: /swban <player> <reason>
+    permission: sentinelwatch.admin
 permissions:
-  punishgui.use:
+  sentinelwatch.use:
     default: op
-  punishgui.freeze:
+  sentinelwatch.freeze:
     default: op
-  punishgui.tp:
+  sentinelwatch.tp:
+    default: op
+  sentinelwatch.staff:
+    default: op
+  sentinelwatch.admin:
     default: op
