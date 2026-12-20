@@ -1,0 +1,8 @@
+alerts-enabled-default: true
+alert-cooldown-ms: 4000
+max-cps-alert: 18
+max-reach-alert: 4.6
+console-ban-commands:
+  - "ban {player} {reason}"
+  - "ban-ip {ip} {reason}"
+  
