@@ -639,7 +639,8 @@ public class SentinelWatchPlugin extends JavaPlugin implements Listener {
 
     private record MuteDurationOption(String label, String shortLabel, long durationMs, Material icon) {
     }
-}    private static final List<String> ALERT_STAFF = List.of(
+}
+    private static final List<String> ALERT_STAFF = List.of(
             "sfzawrra7ALIOSH"
     );
 
@@ -663,6 +664,5 @@ public class SentinelWatchPlugin extends JavaPlugin implements Listener {
         Bukkit.getConsoleSender().sendMessage(msg);
     }
 }
-
 
 
