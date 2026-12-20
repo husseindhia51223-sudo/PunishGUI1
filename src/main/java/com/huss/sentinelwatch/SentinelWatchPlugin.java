@@ -60,27 +60,27 @@ public class SentinelWatchPlugin extends JavaPlugin implements Listener {
     @Override
     public void onEnable() {
         saveDefaultConfig();
-        initDataFile();
-        loadPersistentData();
+        setupStorage();
+        loadStorage();
         Bukkit.getPluginManager().registerEvents(this, this);
 
         Bukkit.getScheduler().runTaskTimer(this, () -> {
             long now = System.currentTimeMillis();
-            boolean changed = mutedUntil.entrySet().removeIf(e -> {
-                boolean expired = now >= e.getValue();
+            boolean expiredAny = mutedUntil.entrySet().removeIf(entry -> {
+                boolean expired = now >= entry.getValue();
                 if (expired) {
-                    muteReasons.remove(e.getKey());
+                    muteReasons.remove(entry.getKey());
                 }
                 return expired;
             });
-            if (changed) {
-                savePersistentData();
+            if (expiredAny) {
+                saveStorage();
             }
 
             for (Map.Entry<UUID, String> entry : frozenBy.entrySet()) {
-                Player p = Bukkit.getPlayer(entry.getKey());
-                if (p != null && p.isOnline()) {
-                    sendFrozenTitle(p, entry.getValue());
+                Player player = Bukkit.getPlayer(entry.getKey());
+                if (player != null && player.isOnline()) {
+                    sendFrozenTitle(player, entry.getValue());
                 }
             }
         }, 40L, 40L);
@@ -88,10 +88,10 @@ public class SentinelWatchPlugin extends JavaPlugin implements Listener {
 
     @Override
     public void onDisable() {
-        savePersistentData();
+        saveStorage();
     }
 
-    private void initDataFile() {
+    private void setupStorage() {
         if (!getDataFolder().exists()) {
             getDataFolder().mkdirs();
         }
@@ -99,7 +99,7 @@ public class SentinelWatchPlugin extends JavaPlugin implements Listener {
         dataConfig = YamlConfiguration.loadConfiguration(dataFile);
     }
 
-    private void loadPersistentData() {
+    private void loadStorage() {
         warnings.clear();
         mutedUntil.clear();
         muteReasons.clear();
@@ -107,23 +107,166 @@ public class SentinelWatchPlugin extends JavaPlugin implements Listener {
         frozenLocations.clear();
 
         long now = System.currentTimeMillis();
+        loadWarnings(dataConfig.getConfigurationSection("warnings"));
+        loadMutes(dataConfig.getConfigurationSection("mutes"), now);
+        loadFrozen(dataConfig.getConfigurationSection("frozen"));
+        freezeSetLocation = readLocation(dataConfig.getConfigurationSection("freeze-setloc"));
+    }
 
-        ConfigurationSection warnsSec = dataConfig.getConfigurationSection("warnings");
-        if (warnsSec != null) {
-            for (String key : warnsSec.getKeys(false)) {
-                try {
-                    warnings.put(UUID.fromString(key), warnsSec.getInt(key, 0));
-                } catch (IllegalArgumentException ignored) {
-                }
+    private void loadWarnings(ConfigurationSection section) {
+        if (section == null) {
+            return;
+        }
+        for (String key : section.getKeys(false)) {
+            UUID uuid = parseUuid(key);
+            if (uuid != null) {
+                warnings.put(uuid, section.getInt(key, 0));
+            }
+        }
+    }
+
+    private void loadMutes(ConfigurationSection section, long now) {
+        if (section == null) {
+            return;
+        }
+        for (String key : section.getKeys(false)) {
+            UUID uuid = parseUuid(key);
+            if (uuid == null) {
+                continue;
+            }
+            long until = section.getLong(key + ".until", 0L);
+            if (until > now) {
+                mutedUntil.put(uuid, until);
+                muteReasons.put(uuid, section.getString(key + ".reason", "Rule Violation"));
+            }
+        }
+    }
+
+    private void loadFrozen(ConfigurationSection section) {
+        if (section == null) {
+            return;
+        }
+        for (String key : section.getKeys(false)) {
+            UUID uuid = parseUuid(key);
+            if (uuid == null) {
+                continue;
+            }
+            frozenBy.put(uuid, section.getString(key + ".by", "Staff"));
+            Location loc = readLocation(section.getConfigurationSection(key + ".loc"));
+            if (loc != null) {
+                frozenLocations.put(uuid, loc);
+            }
+        }
+    }
+
+    private UUID parseUuid(String raw) {
+        try {
+            return UUID.fromString(raw);
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+    }
+
+    private void saveStorage() {
+        if (dataConfig == null || dataFile == null) {
+            return;
+        }
+
+        dataConfig.set("warnings", null);
+        for (Map.Entry<UUID, Integer> entry : warnings.entrySet()) {
+            dataConfig.set("warnings." + entry.getKey(), entry.getValue());
+        }
+
+        dataConfig.set("mutes", null);
+        long now = System.currentTimeMillis();
+        for (Map.Entry<UUID, Long> entry : mutedUntil.entrySet()) {
+            if (entry.getValue() > now) {
+                String path = "mutes." + entry.getKey();
+                dataConfig.set(path + ".until", entry.getValue());
+                dataConfig.set(path + ".reason", muteReasons.getOrDefault(entry.getKey(), "Rule Violation"));
             }
         }
 
-        ConfigurationSection mutesSec = dataConfig.getConfigurationSection("mutes");
-        if (mutesSec != null) {
-            for (String key : mutesSec.getKeys(false)) {
-                try {
-                    UUID uuid = UUID.fromString(key);
-                    long until = m
+        dataConfig.set("frozen", null);
+        for (Map.Entry<UUID, String> entry : frozenBy.entrySet()) {
+            String path = "frozen." + entry.getKey();
+            dataConfig.set(path + ".by", entry.getValue());
+            Location loc = frozenLocations.get(entry.getKey());
+            if (loc != null) {
+                writeLocation(path + ".loc", loc);
+            }
+        }
+
+        dataConfig.set("freeze-setloc", null);
+        if (freezeSetLocation != null) {
+            writeLocation("freeze-setloc", freezeSetLocation);
+        }
+
+        try {
+            dataConfig.save(dataFile);
+        } catch (IOException ex) {
+            getLogger().warning("Failed to save punishments.yml: " + ex.getMessage());
+        }
+    }
+
+    private void writeLocation(String path, Location loc) {
+        if (loc.getWorld() == null) {
+            return;
+        }
+        dataConfig.set(
+    @EventHandler
+    public void onBlockBreak(BlockBreakEvent event) {
+        if (frozenBy.containsKey(event.getPlayer().getUniqueId())) {
+            event.setCancelled(true);
+            Player player = event.getPlayer();
+            sendFrozenTitle(player, frozenBy.get(player.getUniqueId()));
+        }
+    }
+
+    @EventHandler
+    public void onPlayerMove(PlayerMoveEvent event) {
+        UUID uuid = event.getPlayer().getUniqueId();
+        if (!frozenBy.containsKey(uuid)) {
+            return;
+        }
+        Location from = event.getFrom();
+        Location to = event.getTo();
+        if (to == null) {
+            return;
+        }
+        if (from.getX() != to.getX() || from.getY() != to.getY() || from.getZ() != to.getZ()) {
+            Location locked = frozenLocations.getOrDefault(uuid, from).clone();
+            locked.setYaw(to.getYaw());
+            locked.setPitch(to.getPitch());
+            event.setTo(locked);
+        }
+    }
+
+    @EventHandler
+    public void onPlayerChat(AsyncPlayerChatEvent event) {
+        UUID uuid = event.getPlayer().getUniqueId();
+        if (frozenBy.containsKey(uuid)) {
+            event.setCancelled(true);
+            event.getPlayer().sendMessage("§9لا يمكنك الكتابة بالشات وأنت مجمّد بواسطة §f" + frozenBy.get(uuid));
+            return;
+        }
+        Long until = mutedUntil.get(uuid);
+        if (until == null) {
+            return;
+        }
+        if (System.currentTimeMillis() >= until) {
+            mutedUntil.remove(uuid);
+            muteReasons.remove(uuid);
+            saveStorage();
+            return;
+        }
+        event.setCancelled(true);
+        long leftSec = Math.max(1L, (until - System.currentTimeMillis()) / 1000L);
+        event.getPlayer().sendMessage(
+                "§cأنت مكتوم. السبب: §f" + muteReasons.getOrDefault(uuid, "Mute") + " §7(" + leftSec + "s)"
+        );
+    }
+
     private void applyWarn(CommandSender staff, Player target, String targetName) {
         UUID uuid = target != null ? target.getUniqueId() : Bukkit.getOfflinePlayer(targetName).getUniqueId();
         int count = warnings.getOrDefault(uuid, 0) + 1;
@@ -136,16 +279,16 @@ public class SentinelWatchPlugin extends JavaPlugin implements Listener {
 
         if (count >= 2) {
             warnings.put(uuid, 0);
-            savePersistentData();
-            if (staff instanceof Player p) {
-                p.sendMessage("§6وصل اللاعب إلى تحذيرين — اختر مدة الميوت.");
-                openMuteDurationMenu(p, targetName);
+            saveStorage();
+            if (staff instanceof Player player) {
+                player.sendMessage("§6وصل اللاعب إلى تحذيرين — اختر مدة الميوت.");
+                openMuteDurationMenu(player, targetName);
             } else {
                 applyMute(staff, target, targetName, 15 * 60 * 1000L, "15m", "2 Warnings");
             }
             return;
         }
-        savePersistentData();
+        saveStorage();
     }
 
     private void applyKick(CommandSender staff, Player target, String targetName) {
@@ -174,7 +317,7 @@ public class SentinelWatchPlugin extends JavaPlugin implements Listener {
         UUID uuid = target != null ? target.getUniqueId() : Bukkit.getOfflinePlayer(targetName).getUniqueId();
         mutedUntil.put(uuid, System.currentTimeMillis() + durationMs);
         muteReasons.put(uuid, reason);
-        savePersistentData();
+        saveStorage();
         staff.sendMessage("§aتم كتم §f" + targetName + " §7(" + shortLabel + " - " + reason + ")");
         if (target != null) {
             target.sendMessage("§cتم كتمك لمدة §f" + shortLabel + " §cالسبب: §f" + reason);
@@ -185,7 +328,7 @@ public class SentinelWatchPlugin extends JavaPlugin implements Listener {
         UUID uuid = target != null ? target.getUniqueId() : Bukkit.getOfflinePlayer(targetName).getUniqueId();
         mutedUntil.remove(uuid);
         muteReasons.remove(uuid);
-        savePersistentData();
+        saveStorage();
         staff.sendMessage("§aتم فك الكتم عن §f" + targetName);
         if (target != null) {
             target.sendMessage("§aتم فك الكتم عنك.");
